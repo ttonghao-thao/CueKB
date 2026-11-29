@@ -3,6 +3,9 @@
 !pyproject.toml
 !requirements.lock
 !README.md
+!deploy/
+deploy/**
+!deploy/docling-models.lock
 !src/
 !src/**
 **/__pycache__/

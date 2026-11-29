@@ -32,19 +32,23 @@ class ParsedBlock:
 
 
 class ParseError(RuntimeError):
-    def __init__(self, code: str, *, retryable: bool = False) -> None:
+    def __init__(
+        self, code: str, *, retryable: bool = False, cause_type: str | None = None
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.retryable = retryable
+        self.cause_type = cause_type
 
 
 def _parse_child(connection, args, kwargs):
     try:
         connection.send(("ok", parse_document(*args, **kwargs)))
     except ParseError as exc:
-        connection.send(("error", exc.code, exc.retryable))
-    except Exception:
-        connection.send(("error", "document_parse_failed", False))
+        cause_type = type(exc.__cause__).__name__ if exc.__cause__ is not None else None
+        connection.send(("error", exc.code, exc.retryable, cause_type))
+    except Exception as exc:
+        connection.send(("error", "document_parse_failed", False, type(exc).__name__))
     finally:
         connection.close()
 
@@ -65,7 +69,8 @@ def parse_with_deadline(*args, timeout_seconds, **kwargs):
         except EOFError:
             raise ParseError("document_parser_stopped") from None
         if result[0] != "ok":
-            raise ParseError(result[1], retryable=result[2])
+            _, code, retryable, cause_type = result
+            raise ParseError(code, retryable=retryable, cause_type=cause_type)
         return result[1]
     finally:
         receive.close()

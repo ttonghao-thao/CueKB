@@ -300,6 +300,11 @@ def _run_ingestion_once() -> bool:
         return True
     except ParseError as exc:
         attempts = int(job["attempt_count"]) + 1
+        retry = exc.retryable and attempts < settings.worker_max_attempts
+        logger.warning(
+            "ingestion_parse_failed job_id=%s code=%s cause=%s attempt=%s retry=%s",
+            job["id"], exc.code, exc.cause_type, attempts, retry,
+        )
         stopped.set()
         if thread:
             thread.join(timeout=2)
@@ -307,7 +312,7 @@ def _run_ingestion_once() -> bool:
             job["id"],
             exc.code,
             str(exc),
-            retry=exc.retryable and attempts < settings.worker_max_attempts,
+            retry=retry,
             delay_seconds=min(60, 2**attempts),
             owner=current.owner,
         )

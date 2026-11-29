@@ -7,6 +7,7 @@ import pytest
 from cuekb.api import v2_dependencies
 from cuekb.api.errors import ServiceError
 from cuekb.services.execution import SearchExecution, activate_execution
+from cuekb.services.parsing import ParseError
 from cuekb.adapters.knowledge import _bounded_statement
 
 
@@ -152,7 +153,24 @@ def test_quality_metrics_count_equivalent_units_once_and_include_failures():
     assert summary["p95_ms"] == 100 and summary["recall_macro"] == .25
 
 
-def test_worker_failure_diagnostics_do_not_persist_provider_or_sql_payload(monkeypatch, caplog):
+@pytest.mark.parametrize(
+    ("failure", "expected_result", "expected_log"),
+    [
+        (
+            ValueError("private-document-or-provider-secret"),
+            ("processing_failed", "processing_failed:ValueError"),
+            "ingestion_job_failed",
+        ),
+        (
+            ParseError("document_parse_failed", cause_type="PermissionError"),
+            ("document_parse_failed", "document_parse_failed"),
+            "cause=PermissionError",
+        ),
+    ],
+)
+def test_worker_failure_diagnostics_omit_exception_payload(
+    monkeypatch, caplog, failure, expected_result, expected_log
+):
     from types import SimpleNamespace
     from uuid import uuid4
     from cuekb import worker
@@ -173,14 +191,15 @@ def test_worker_failure_diagnostics_do_not_persist_provider_or_sql_payload(monke
         def __init__(self, *args): pass
         def close(self): pass
     def broken(*args, **kwargs):
-        raise ValueError("private-document-or-provider-secret")
+        raise failure from PermissionError("private-document-or-provider-secret")
     monkeypatch.setattr(worker, "runtime", lambda: worker.Runtime(repository, Search(), None, "fixture"))
     monkeypatch.setattr(worker, "_process_outbox", lambda *args: False)
     monkeypatch.setattr(worker, "OpenSearchBackend", Search)
     monkeypatch.setattr(worker, "HttpModelClient", Model)
     monkeypatch.setattr(worker, "materialize_chunks", broken)
     assert worker._run_ingestion_once()
-    assert recorded[0][1:3] == ("processing_failed", "processing_failed:ValueError")
+    assert recorded[0][1:3] == expected_result
+    assert expected_log in caplog.text
     assert "private-document-or-provider-secret" not in caplog.text
 
 

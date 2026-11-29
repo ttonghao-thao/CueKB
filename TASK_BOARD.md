@@ -1,5 +1,15 @@
 # CueKB 任务板
 
+## PDF 导入失败修复（2026-11-29）
+
+| 里程碑 | 结果 |
+| --- | --- |
+| 定位 | 非 root Worker 按旧配置在 `Download size` 后向 `site-packages/rapidocr/models` 写权重，复现 `PermissionError`。固定模型路径后，版面初始化暴露 PyPI TorchVision wheel 对 `libcudart.so.13` 的依赖。 |
+| 修复 | Worker 构建固定并校验 OCR、Heron 和 TableFormer 文件，配套安装 CPU Torch 与 TorchVision 并执行 CPU 算子检查。解析失败日志保留任务 ID、错误码、异常类型及重试信息。 |
+| 容器验证 | Linux/arm64 Worker 在断网、只读根文件系统下通过 TXT、Markdown、DOCX、普通 PDF 及无文字层扫描件。单 Worker 在 3 vCPU、4.8 GiB 测试 VM 内解析本机同名 36 页白皮书，耗时 105.70 秒，生成 511 个带来源的片段，页码锚点覆盖 36 页。 |
+| 验证问题与恢复 | 初次构建的模型阶段失败，独立重跑下载并通过校验。测试 VM 扩盘后完成镜像解包。并行解析探针触发内核 OOM，改为单 Worker 复验通过。单行扫描样本被识别为标题并返回 `empty_content`，含正文的扫描件通过。 |
+| 回归和现场 | 隔离 PostgreSQL 17.6 全套 314 通过、2 项真实 OpenSearch 检查跳过。契约、改动 Python Ruff F/E9、文档链接和 Bash 片段检查通过。生产重建 Worker 与复验失败 PDF 的步骤见[操作手册](docs/OPERATIONS.md#61-pdf-导入失败)。 |
+
 ## 通用知识库默认路径（2026-11-29）
 
 | 里程碑 | 结果 |

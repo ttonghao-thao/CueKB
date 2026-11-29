@@ -21,7 +21,7 @@
 | D17 | 有出处的关系与可追溯上下文 | 有限依赖在权威快照读取，最终使用新事务复验授权和发布，避免旧快照隐藏撤权；产品归属与结构依赖独立，仅冻结的可核验必要关系可附带unknown条件，保留其真实状态且不放开普通近邻 |
 | D18 | generation维护栅栏与PG原子切换 | 重建期间阻止内容写入；模型配置与物理索引指针在同一事务切换，回退重建当前事实 |
 | D19 | 生成式回答完全由外部系统决定与集成 | CueKB不提供答案模型、回答接口或业务Agent循环；原文、出处和适用条件交给调用方消费 |
-| D20 | 标准venv/pip与单一requirements.lock | 开发及镜像按锁约束安装；Worker先安装CPU Torch，不引入额外依赖管理器 |
+| D20 | 标准venv/pip与单一requirements.lock | 开发及镜像按锁约束安装。Worker 从 PyTorch CPU 索引安装成对的 Torch 与 TorchVision |
 | D21 | 自动关联仅为独立离线实验 | C-lite比较同KB一跳导航与规则事实，不接入当前API/Worker；PG持久化及线上收益另行验证 |
 | D22 | V2可追溯证据与evidence-v2处理快照 | 只使用V2 DTO、局部归属、真实spans及必要证据组；处理快照冻结审核别名/映射，reprocess/restore产生新版本与块ID；异步请求受统一deadline，保留unknown/ambiguous/unassessed |
 | D25 | 有界动态证据选择与人工校准绑定 | adaptive按必要组、新增信息及精确负载选集合，top_k是上限；相关性门控须匹配模型/generation/配置/路径，关系0.5权重融合，可信词法投影复用generation |

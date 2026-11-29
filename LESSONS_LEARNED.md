@@ -8,3 +8,4 @@
 | 多产品共用条款无法确认，批量通用确认被拒 | 旧分类混淆同一原文的身份冲突、共同适用与分别赋值，门户还暴露了服务端会拒绝的操作 | 按事实显示服务端允许的操作，共用条款可复选，分别赋值保留拆分或比较语义。修复 `8a5aacc`，[审核回归](tests/test_choice_review.py)、[门户回归](tests/test_portal_review.py) |
 | 搜索因可选校准文件异常被阻断 | 旧检索服务在构造时传播文件加载错误 | 无效校准回到未校准检索，响应携带诊断；授权与最终复验仍须成功。修复 `8a5aacc`，[校准回归](tests/test_adaptive_selection.py) |
 | 将 S0 契约核对表述为现场基线已获确认 | 消费者接受 fixture 与真实部署、模型、音频和端到端时序属于不同验收层 | 每个结论附运行条件、原始分母和缺失证据。S0 现场项保留在[任务板](TASK_BOARD.md)，原记录见 `30970e9:TASK_BOARD.md` |
+| PDF 导入停在 10%，Worker 反复打印 OCR 权重大小 | 在只读的 RapidOCR 安装目录复现 `PermissionError`。修复加载路径后，复现 PDF 版面初始化时 TorchVision wheel 依赖镜像中缺失的 `libcudart.so.13` | 构建时校验并封装模型，固定成对的 CPU wheel 并验证算子。用全新 Worker 在断网环境验证 PDF 与扫描件。解析失败日志保留任务 ID 和异常类型。见[操作手册](docs/OPERATIONS.md#61-pdf-导入失败) |

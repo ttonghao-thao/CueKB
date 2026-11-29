@@ -1,6 +1,6 @@
 import pytest
 
-from cuekb.services.parsing import ParseError, parse_document
+from cuekb.services.parsing import ParseError, parse_document, parse_with_deadline
 
 
 def test_markdown_preserves_heading_and_offsets() -> None:
@@ -16,3 +16,10 @@ def test_markdown_preserves_heading_and_offsets() -> None:
 def test_empty_text_is_rejected() -> None:
     with pytest.raises(ParseError, match="empty_content"):
         parse_document(b" \n\n", "empty.txt", "text/plain")
+
+
+def test_parser_subprocess_retains_failure_type() -> None:
+    with pytest.raises(ParseError, match="^invalid_utf8$") as error:
+        parse_with_deadline(b"\xff", "invalid.txt", "text/plain", timeout_seconds=10)
+    assert error.value.cause_type == "UnicodeDecodeError"
+    assert not error.value.retryable

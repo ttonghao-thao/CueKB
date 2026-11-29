@@ -106,6 +106,8 @@ docker build --target worker -t cuekb-worker:latest .
 
 启动成功后访问 `http://127.0.0.1:8085/portal/`。自定义镜像标签须写入env中的`CUEKB_API_IMAGE`/`CUEKB_WORKER_IMAGE`。部署脚本只做Compose检查及`up --no-build`，不自动构建或拉取应用镜像。PostgreSQL首次在空数据目录启动时自动初始化当前完整结构；API/Worker等待PG和OS健康后启动。健康检查不代表模型质量已验收。
 
+Worker 镜像构建时从 Hugging Face 和 ModelScope 下载固定版本的模型文件，逐个校验 SHA256，并检查 TorchVision 的 CPU 算子。请让构建环境可以访问这两个模型来源。运行时 PDF 解析从镜像内读取 OCR、版面和表格模型。文件版本与校验值见 [Docling 模型清单](../deploy/docling-models.lock)。
+
 检查`GET /v2/health`、`GET /v2/ready`与`/portal/`。部署脚本的宿主机探针使用兼容旧版curl的`--fail --silent --show-error`，带连接/单次请求超时及有界重试。旧脚本若报`--fail-with-body: is unknown`，将该选项替换为`--fail --show-error`后重跑脚本即可，无需为此重建应用镜像。生产业务API使用Bearer Key；健康和ready公开但不返回凭据。创建业务Key并授予目标KB read/write/admin，第三方查询不要使用bootstrap。
 
 知识库通过Portal的“知识库管理”或`python -m cuekb.admin ... kb create`创建；命令复用HTTP API，不直接写数据库。创建、列举、业务Key签发和授权的可执行命令，以及第三方所需的Base URL、业务Key和KB UUID，统一见[接入说明](INTEGRATION_GUIDE.md#6-创建知识库与第三方配置)。更新应用后须重新构建API镜像才能使用新页面及命令模块。
@@ -148,6 +150,18 @@ docker build --target worker -t cuekb-worker:latest .
 - keyword/vector_unavailable：也可能是OS返回HTTP 200但超时、提前终止或部分分片失败，不能只看HTTP状态判断召回完整。
 
 OpenSearch磁盘水位、索引只读block或服务不健康时先修复资源，重跑失败的幂等任务并验证PG发布状态，不手工发布半成品。不得清理仍被PG可见指针引用的数据。性能测量流程见[验收方法](ACCEPTANCE.md)。
+
+### 6.1 PDF 导入失败
+
+门户在 10% 显示 `document_parse_failed` 时，查看 Worker 日志。旧镜像的 RapidOCR Torch 在首次加载时会尝试写入安装目录，日志可能反复停在 `Download size`。遇到这一现象时，使用修复版本重建 Worker。修复版的 `ingestion_parse_failed` 日志包含 `job_id`、`cause` 和 `attempt`。已有导入结束后，在仓库根目录执行以下命令。自定义 `CUEKB_WORKER_IMAGE` 时，使用对应标签。
+
+```bash
+docker build --target worker -t cuekb-worker:latest .
+docker compose --env-file .env.production up -d --no-build --no-deps --force-recreate worker
+docker compose --env-file .env.production logs --tail=100 worker
+```
+
+已经终止的失败任务需要重新提交。要保留文档 ID，可在导入页填写「新版本所属文档 ID」，也可用 `POST /v2/documents/{document_id}/reprocess` 明确指定失败版本的 `source_version_id`。确认新任务进入待审核，并按[验收 7.5](ACCEPTANCE.md#75-s1文档核心与门户本批部署验收)检查格式与发布流程。
 
 ## 7. 相关性校准配置
 
@@ -227,7 +241,7 @@ CUEKB_API_IMAGE=cuekb-api:before-s1 CUEKB_WORKER_IMAGE=cuekb-worker:before-s1 do
 
 rollback-check必须成功且pending_jobs=0；旧Worker不能处理新修订的待执行任务。升级失败且新API尚未启动时，直接用旧镜像启动命令恢复即可，schema仍为事务前状态。回退应用后保留新扩展表、原件和备份；恢复历史业务事实依然通过restore产生新版本，不靠恢复旧ACL。整库备份恢复只用于灾难演练/隔离库，不在正常应用回退时覆盖生产新数据。
 
-PDF/OCR仍需部署环境中可用的Docling解析/OCR资源；CPU运行不等于无需模型文件。预置缓存并验证下载网络；TXT/DOCX通过不替代PDF验证。现场执行与回传统一见[验收7.5](ACCEPTANCE.md#75-s1文档核心与门户本批部署验收)，提供容器内采集命令。
+PDF/OCR 模型随 Worker 镜像交付。升级后按[验收 7.5](ACCEPTANCE.md#75-s1文档核心与门户本批部署验收)验证四种格式和发布流程，另外用实际扫描件确认 OCR。
 
 ## 9. S3问题级证据部署与回退
 
