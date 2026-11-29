@@ -98,7 +98,7 @@ def validate_case(client, case: Case):
             client,
             "POST",
             "/v2/evidence/query",
-            case.request.model_dump(mode="json"),
+            case.request.model_dump(mode="json", exclude_none=True),
         )
     )
     query_elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
@@ -129,6 +129,15 @@ def validate_case(client, case: Case):
         failures.append(f"forbidden_entities:{sorted(forbidden)}")
     if response.delivery.token_count > case.request.token_budget:
         failures.append("token_budget_exceeded")
+    canonical_view = json.dumps(
+        response.model_view.model_dump(mode="json", by_alias=True),
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    )
+    view_bytes = len(canonical_view.encode("utf-8"))
+    if response.delivery.byte_count != view_bytes:
+        failures.append("model_view_byte_count_mismatch")
+    if case.request.max_model_view_bytes is not None and view_bytes > case.request.max_model_view_bytes:
+        failures.append("model_view_byte_budget_exceeded")
     if len(response.evidence) > case.request.max_groups:
         failures.append("group_limit_exceeded")
     validation = EvidenceValidateResponse.model_validate(

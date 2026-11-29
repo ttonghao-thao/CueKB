@@ -38,7 +38,7 @@ PostgreSQL是授权、删除、发布版本和正文权威；OpenSearch是可重
 | 处理审核 | KB write；每页默认25、最多100块，offset最多1000000；汇总包含全版本；不返回服务器完整实体快照 |
 | V2 evidence bytes | 请求缺省48000，上限128000，另受服务端CUEKB_V2_MAX_EVIDENCE_BYTES；约束实际UTF-8 hits JSON，含重复字段 |
 | V2总响应 | 256KiB硬上限；过大明确503，不截断原文伪装成功 |
-| 问题级证据 | question/search_query各最多2000字符、50 KB、8 bindings、8 facets、1—5组；facet文本最长500；完整model_view预算32—4096个已登记token；完整响应默认256000字节、可配至1MiB |
+| 问题级证据 | question/search_query 各最多 2000 字符、50 KB、8 bindings、8 facets、1–5 组。显式 facet 文本最多 500 字符。精简视图最多 131072 UTF-8 字节且受 32–4096 计数单位预算约束。完整响应默认 256000 字节，可配至 1 MiB |
 | 证据包 | HMAC绑定principal/API Key、KB、内容/ACL修订、input revision及快照；默认30秒，范围5—300秒；复验不回传旧正文 |
 | 搜索预算 | CUEKB_SEARCH_DEADLINE_MS默认900ms；模型阶段默认400ms、OS默认500ms；不是已验收P95 |
 | V2运行资源 | 默认每API进程16个生产transport租约，最多4个在途配置修订；满额503，不形成无限队列 |
@@ -73,4 +73,4 @@ S1源树、320词法token分窗及必要闭包不等于通用语义理解。Docl
 
 问题级`structured-support-1`只把源节点可追溯、主体明确、必要关系完整且显式属性覆盖的问题项认证为direct；保守形态规则和受控storage/shipping概念归一不构成通用自然语言蕴含模型。未配置支持校准器，当前不会输出entailed；跨语言改写、隐含因果、远距指代和未知领域同义词可能返回unassessed。absent只针对本次授权来源和有界计划。当前continuation不签发二次查询token，服务内部补召回结束后均为终态。
 
-standard交付的`cuekb-unicode-lexical-v1`只对该标准视图具有精确定义，不是Nano tokenizer。voice profile必须加载运行方提供的实际Hugging Face tokenizer JSON及不可变ID；未配置即409。登记文件与实际VoiceChat镜像是否同源仍需部署身份和现场token对照验证。
+标准视图的计数单位由 `cuekb-unicode-lexical-v1` 定义。应用在消费端测量真实模型封装。既有 voice 按[兼容配置](OPERATIONS.md#91-兼容现有-voice-客户端)加载登记文件，缺登记时返回 409。

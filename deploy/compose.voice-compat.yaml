@@ -1,0 +1,13 @@
+---
+services:
+  api:
+    environment:
+      CUEKB_EVIDENCE_VOICE_TOKENIZER_PATH: ${CUEKB_EVIDENCE_VOICE_TOKENIZER_PATH:?set CUEKB_EVIDENCE_VOICE_TOKENIZER_PATH}
+      CUEKB_EVIDENCE_VOICE_TOKENIZER_ID: ${CUEKB_EVIDENCE_VOICE_TOKENIZER_ID:?set CUEKB_EVIDENCE_VOICE_TOKENIZER_ID}
+    volumes:
+      - type: bind
+        source: ./deploy/tokenizers
+        target: /etc/cuekb/tokenizers
+        read_only: true
+        bind:
+          create_host_path: false

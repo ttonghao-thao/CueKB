@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import timedelta
 from uuid import uuid4
 
@@ -233,6 +234,53 @@ def test_same_subject_incompatible_values_are_conflicting():
     assert result.conflicts[0].reason == "incompatible_values"
 
 
+@pytest.mark.parametrize("limit", [{"max_groups": 1}, {"max_model_view_bytes": 128}])
+def test_conflict_evidence_is_withheld_when_only_one_side_can_fit(limit):
+    _, kb, entities, _, service = corpus([
+        ("Golden Yolk", "Sealed shelf life is 45 days."),
+        ("Golden Yolk", "Sealed shelf life is 30 days."),
+    ])
+    question = "How long is its sealed shelf life?"
+    body = request(kb, entities["Golden Yolk"], question, [question]).model_copy(update=limit)
+    response = asyncio.run(service.query(body))
+    assert response.decision == "insufficient"
+    assert response.facets[0].support == "unassessed"
+    assert not response.evidence and not response.sources and not response.conflicts
+    assert "conflict_evidence_incomplete" in response.assessment.limitations
+
+
+@pytest.mark.parametrize("characters", [240, 2000])
+def test_generic_long_question_keeps_full_facet_text(characters):
+    _, kb, _, chunks, service = corpus([("General", "该制度规定留档期限为三年。")])
+    chunks[0].evidence_structure.fact_kind = "general"
+    chunks[0].evidence_structure.applicability = Applicability(status="unknown")
+    question = "留档期限" * (characters // 4)
+    body = request(kb, None, question, [question] if characters <= 500 else [], token_budget=4096)
+    response = asyncio.run(service.query(body))
+    assert response.decision == "answer"
+    assert response.facets[0].text == question
+    assert response.evidence[0].subject.resolution == "general"
+
+
+def test_overlapping_explicit_facets_keep_exact_associations_in_bounded_view():
+    _, kb, _, chunks, service = corpus([("General", "该制度规定留档期限为三年。")])
+    chunks[0].evidence_structure.fact_kind = "general"
+    chunks[0].evidence_structure.applicability = Applicability(status="unknown")
+    question = "留档期限" * 150
+    body = EvidenceQueryRequest(
+        question=question, kb_ids=[kb.id], token_budget=4096,
+        requested_facets=[
+            EvidenceFacetInput(id=f"f{i}", text=question[i:i + 500], question_span=[i, i + 500])
+            for i in range(8)
+        ],
+    )
+    response = asyncio.run(service.query(body))
+    assert response.decision == "answer"
+    assert [facet.text for facet in response.facets] == [facet.text for facet in body.requested_facets]
+    assert response.evidence[0].supports == [facet.id for facet in body.requested_facets]
+    assert response.model_view.evidence[0].for_ == question
+
+
 def test_missing_source_tree_mapping_cannot_be_certified_direct():
     repo, kb, entities, chunks, service = corpus([
         ("Golden Yolk", "Shelf life is 45 days."),
@@ -353,6 +401,31 @@ def test_token_budget_removes_whole_groups_and_resynchronizes_facets():
     assert reduced.delivery.token_count <= reduced.delivery.token_budget
 
 
+def test_standard_byte_budget_counts_full_utf8_view_and_omits_whole_group():
+    source_text = "文件的留档期限为三年。"
+    _, kb, _, chunks, service = corpus([("General", source_text)])
+    chunks[0].evidence_structure.fact_kind = "general"
+    chunks[0].evidence_structure.applicability = Applicability(status="unknown")
+    body = EvidenceQueryRequest(question="留档期限", kb_ids=[kb.id])
+    full = asyncio.run(service.query(body))
+    canonical = json.dumps(
+        full.model_view.model_dump(mode="json", by_alias=True),
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    )
+    byte_count = len(canonical.encode("utf-8"))
+    assert byte_count > len(canonical) >= 128
+    assert full.delivery.byte_count == byte_count
+    assert full.evidence[0].statement.text == source_text
+    exact = asyncio.run(service.query(body.model_copy(update={"max_model_view_bytes": byte_count})))
+    assert exact.model_view == full.model_view
+    reduced = asyncio.run(service.query(body.model_copy(update={"max_model_view_bytes": byte_count - 1})))
+    assert not reduced.evidence and not reduced.sources and not reduced.model_view.evidence
+    assert reduced.facets[0].support == "unassessed"
+    assert reduced.missing == ["f1"]
+    assert reduced.delivery.byte_count <= byte_count - 1
+    assert "model_view_byte_budget_insufficient" in reduced.assessment.limitations
+
+
 def test_voice_profile_requires_registered_exact_tokenizer():
     _, kb, entities, _, service = corpus([
         ("Golden Yolk", "Shelf life is 45 days."),
@@ -454,6 +527,14 @@ def test_http_query_exposes_strict_contract_and_trace(monkeypatch):
         invalid_binding = client.post(
             "/v2/evidence/query", json=invalid_binding_body.model_dump(mode="json")
         )
+        terminal_over_budget = client.post("/v2/evidence/query", json={
+            "kb_ids": [str(kb.id)], "question": "Missing",
+            "requested_facets": [
+                {"id": f"missing-attribute-{i}", "text": "Missing", "question_span": [0, 7]}
+                for i in range(8)
+            ],
+            "max_model_view_bytes": 128,
+        })
         tampered = client.post(
             "/v2/evidence/validate",
             json={"package_id": response.json()["package"]["id"] + "x"},
@@ -467,6 +548,8 @@ def test_http_query_exposes_strict_contract_and_trace(monkeypatch):
     assert unknown.json()["error_code"] == "INVALID_REQUEST"
     assert invalid_binding.status_code == 422
     assert invalid_binding.json()["error_code"] == "CONTEXT_BINDING_INVALID"
+    assert terminal_over_budget.status_code == 422
+    assert terminal_over_budget.json()["error_code"] == "MODEL_VIEW_BYTE_BUDGET_TOO_SMALL"
     assert tampered.status_code == 409
     assert tampered.json()["error_code"] == "EVIDENCE_PACKAGE_INVALID"
     assert schema["paths"]["/v2/evidence/query"]["post"]["security"] == [

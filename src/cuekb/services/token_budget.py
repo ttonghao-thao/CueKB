@@ -1,8 +1,9 @@
-"""Registered, deterministic token accounting for evidence delivery views."""
+"""Standard lexical accounting and exact counts for legacy voice delivery."""
 
 from __future__ import annotations
 
 import re
+import stat
 from functools import lru_cache
 from pathlib import Path
 
@@ -28,7 +29,11 @@ class RegisteredTokenizer:
 @lru_cache(maxsize=8)
 def _load_voice_tokenizer(path_value: str, tokenizer_id: str) -> RegisteredTokenizer:
     path = Path(path_value)
-    if not path.is_file() or path.stat().st_size > 100 * 1024 * 1024:
+    try:
+        metadata = path.stat()
+    except OSError as exc:
+        raise TokenizerUnavailable("voice_tokenizer_unavailable") from exc
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 100 * 1024 * 1024:
         raise TokenizerUnavailable("voice_tokenizer_unavailable")
     try:
         from tokenizers import Tokenizer

@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     v2_max_evidence_bytes: int = Field(default=128000, ge=4096, le=128000)
     v2_max_inflight: int = Field(default=16, ge=1, le=128)
     v2_refill_min_remaining_ms: int = Field(default=180, ge=10, le=5000)
+    # Optional deployment extensions. The base Compose file passes neither.
     v2_relevance_profile_path: str = ""
     evidence_voice_tokenizer_path: str = ""
     evidence_voice_tokenizer_id: str = ""

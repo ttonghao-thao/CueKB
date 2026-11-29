@@ -1,6 +1,6 @@
 # 验收与评测方法
 
-更新：2026-10-30。本文定义如何验证；本轮实际执行结果仅在[任务板](../TASK_BOARD.md)维护。这里不预填预期Recall或P95为已达成。
+更新于 2026-11-29。本文定义如何验证；本轮实际执行结果仅在[任务板](../TASK_BOARD.md)维护。这里不预填预期Recall或P95为已达成。
 
 ## 1. V2完整验证
 
@@ -24,7 +24,7 @@ sh -n scripts/deploy-production.sh
 | 门户实际JS函数 | 主事实、必要上下文、转义与缺失提示的渲染规则 | 真实浏览器交互及外部客户端证据裁剪 |
 | 专用PG | 当前schema、处理快照、发布和事务取消等真实SQL行为 | OS一致性、模型质量及目标环境稳定性 |
 
-真实PG测试只指向**专用测试库**，设置`CUEKB_TEST_DATABASE_URL`后执行`make test`，其中数据库用例会使用该专库。fixture创建独立随机schema并直接加载完整初始化结构，结束后drop该schema，必要时创建public.pgcrypto，不得指向业务库。未配置时跳过，不算通过真实PG验收。
+真实 PG 测试使用 **public 未初始化 CueKB 表的专用空库**，设置`CUEKB_TEST_DATABASE_URL`后执行`make test`，其中数据库用例会使用该专库。fixture创建独立随机schema并直接加载完整初始化结构，结束后drop该schema，必要时创建public.pgcrypto，不得指向业务库。未配置时跳过，不算通过真实PG验收。
 
 数据库与全新部署共用完整`db/schema.sql`，需核验不可变快照/幂等、source_version同文档FK、恢复新ID、旧清理不误删新块、发布删除/撤权竞争、pg_sleep超时取消与连接回收。OS需核验V2映射、实际BM25/k-NN、过滤投影及索引写后校验。尚无现成用例或本轮未执行的场景列入任务板，不因方法写在本文就算已覆盖。
 
@@ -236,23 +236,31 @@ docker compose --env-file .env.production images api worker
 
 ### 7.7 S3问题级证据部署验收
 
-S3本身不新增数据库迁移、Worker处理修订或OpenSearch mapping。若部署基线早于`8a5aacc`，须先按第7.6节部署含0003迁移的API与Worker并执行当前schema升级；已部署该版本且`cuekb-db check`通过时，本批只需重建API。前提是S1升级、原件重处理、审核和发布已经完成；旧扁平版本缺少源节点时会正确返回`unassessed`，不能为了得到`direct`跳过S1。部署与回退命令见[操作手册第9节](OPERATIONS.md#9-s3问题级证据部署与回退)。voice profile还须把VoiceChat运行镜像实际使用的Hugging Face `tokenizer.json`只读挂载到API，并将配置ID固定为模型/文件不可变revision。
+部署基线早于 `8a5aacc` 时先按第 7.6 节完成 0003 升级。问题级接口从 S1 源树读取出处，旧扁平版本会把缺依据的项标为 `unassessed`。镜像更新、兼容扩展和回退见[操作手册第 9 节](OPERATIONS.md#9-s3问题级证据部署与回退)。
 
-先在宿主CueKB仓库记录运行身份；以下命令不读取或输出API Key：
+在宿主 CueKB 仓库记录运行身份。以下命令只采集版本及就绪状态。
 
 ```bash
 mkdir -p cuekb-s3-evidence
 git rev-parse HEAD > cuekb-s3-evidence/cuekb-commit.txt
 docker compose --env-file .env.production images api > cuekb-s3-evidence/api-image.txt
 docker compose --env-file .env.production exec -T api python -c \
-  'import importlib.metadata as m; print(m.version("cuekb")); print(m.version("tokenizers"))' \
+  'import importlib.metadata as m; print(m.version("cuekb"))' \
   > cuekb-s3-evidence/runtime-packages.txt
-sha256sum deploy/tokenizers/tokenizer.json > cuekb-s3-evidence/voice-tokenizer.sha256
 curl --fail --silent --show-error http://127.0.0.1:8085/v2/ready \
   > cuekb-s3-evidence/ready.json
 ```
 
-若生产文件名不是`tokenizer.json`，对实际挂载源文件计算hash。镜像、commit、`tokenizers`版本、tokenizer hash或ready不符合本次发布矩阵时停止质量验收，先修正部署身份。`ready=200`只证明依赖就绪，不证明问题级结果正确。
+验收已有语音集成时，另记录兼容 API 的 `tokenizers` 版本和实际挂载的文件 hash，核对 VoiceChat 镜像与 tokenizer ID 后再运行语音金标。
+
+```bash
+docker compose --env-file .env.production exec -T api python -c \
+  'import importlib.metadata as m; print(m.version("tokenizers"))' \
+  >> cuekb-s3-evidence/runtime-packages.txt
+sha256sum deploy/tokenizers/tokenizer.json > cuekb-s3-evidence/voice-tokenizer.sha256
+```
+
+镜像、提交、ready 及登记身份须符合本次发布版本。结果质量由以下金标判定。
 
 以[金标模板](examples/evidence-gold-v2.example.json)复制出受控的`/secure/cuekb-s3-gold.json`，替换真实已发布KB、实体、问题和预期结果；不要把私有语料或Key提交到仓库。文件采用严格`cuekb.s3.gold/1`，每项必须给出decision、全部facet状态、missing、continuation、预期tokenizer ID、禁止出现的其他产品实体和已批准的单请求上限。至少包含下列独立用例：
 
@@ -263,7 +271,9 @@ curl --fail --silent --show-error http://127.0.0.1:8085/v2/ready \
 5. 密封45天、最佳15天、开封冷藏3天分别保持条件；
 6. 无绑定多产品为clarify，同主体重叠条件不同值为conflict；
 7. 必要源节点/依赖缺失及预算移除为unassessed/partial或insufficient；
-8. standard和voice各至少一项，voice预期ID必须等于实际VoiceChat tokenizer revision。
+8. 标准交付至少一项包含中文或其他多字节原文，核对精简视图的精确字节数、严格字节上限和完整条件。
+9. 长 question 及显式长 facet 均可处理。冲突双方放不下时，核对状态为 `unassessed`，且未交付其中一个值作为答案。
+10. 验收既有语音集成时继续运行原 voice 金标。至少一项 voice 的预期 ID 必须等于实际 VoiceChat tokenizer revision。
 
 把专用read Key保存为权限0600的宿主文件并执行；验证器不会把Key、query或证据正文写入报告。`--repeat 20`顺序重复每项，适合核对低并发稳定性和P95，不替代S5目标到达率并发/GPU/听音测试：
 
@@ -276,6 +286,6 @@ curl --fail --silent --show-error http://127.0.0.1:8085/v2/ready \
   --output cuekb-s3-evidence/evidence-report.json
 ```
 
-每次查询后脚本立即用相同request ID复验签名包，严格解析响应，检查decision/facets/missing、禁止产品、组数、token预算、tokenizer ID、continuation及valid状态；错误、stale、字段漂移、任一轮超过金标`max_query_ms`均退出1。报告为0600，包含每轮trace、状态、组数、token、查询墙钟时延、服务阶段时序及总体P50/P95/max，不含正文。另用测试Key执行一次撤权或KB ACL修订：旧包必须403或stale；恢复后重新query，不复用旧包。篡改包、不同request ID和不同Key须返回409/403，不能返回500或valid。
+每次查询后脚本立即用相同request ID复验签名包，严格解析响应，检查 decision/facets/missing、禁止产品、组数、精简视图字节数及预算、token 预算、tokenizer ID、continuation 与 valid 状态；错误、stale、字段漂移、任一轮超过金标`max_query_ms`均退出1。报告为0600，包含每轮trace、状态、组数、token、查询墙钟时延、服务阶段时序及总体P50/P95/max，不含正文。另用测试Key执行一次撤权或KB ACL修订：旧包必须403或stale；恢复后重新query，不复用旧包。篡改包、不同request ID和不同Key须返回409/403，不能返回500或valid。
 
-通过条件是所有轮次退出0、禁止跨产品证据为零、全部facet/decision与业务金标一致、voice token不超预算、低并发时延不超每题已批准阈值。回传`cuekb-s3-evidence/`五项身份文件和`evidence-report.json`；失败时附对应trace和HTTP错误码，不回传Key、Cookie、私有正文或整库日志。CueKB S3通过仍只证明证据接口；voice-service-agent的严格DTO、终态状态机、工具调用次数和Nano端到端时延属于S4/S5，必须另行验收。
+通过条件是所有轮次退出 0，禁止跨产品证据为零，全部 facet/decision 与金标一致，字节与词法计数在各自预算内，单题时延满足已批准的阈值。回传 `cuekb-s3-evidence/` 中适用的身份文件和报告，失败时附 trace 与 HTTP 错误码。语音集成按相同金标核对登记 token 预算，并在调用端另测严格 DTO、终态、工具调用次数、最终注入 token 和端到端时延。

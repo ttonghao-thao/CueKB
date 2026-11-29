@@ -48,8 +48,8 @@ V2模型transport按配置修订复用并原生异步调用，连接/读取受�
 
 接入先在获授权的非私有合成数据上验证index回序、维度、finite校验、超时和取消，再用固定真实语料做无Reranker/有Reranker对照。默认BGE类模型是既有质量基线选择，不代表所有硬件、语言或文档的效果保证。
 
-## 5. 问题级证据的注册tokenizer
+## 5. 问题级证据的交付预算
 
-`delivery_profile=standard`使用内置`cuekb-unicode-lexical-v1`，只用于通用CPU交付预算。`delivery_profile=voice`不会调用外部模型，但必须在API容器只读挂载与实际VoiceChat镜像完全相同的Hugging Face `tokenizer.json`，并配置不可变revision ID。运行时只加载服务端登记文件，请求不能指定路径、代码或任意模型。
+Embedding 和 Reranker 的协议用于索引和检索。问题级证据的标准交付独立于消费模型，精简视图的字节及词法预算见[问题级接口](API_GUIDE.md#9-问题级证据接口)。工具封装、聊天模板、系统提示和会话历史的总 token 由调用方根据其运行模型测量。
 
-`delivery.serialization=canonical-json-v1`表示完整`model_view`先按对象键排序、Unicode原字符、无额外空白的紧凑JSON序列化，再以登记tokenizer且`add_special_tokens=false`计数。该数字不含VoiceChat系统提示、聊天模板和其他会话token；调用方仍须测量最终注入总量与GPU时延。文件缺失、损坏或未登记会明确拒绝voice请求，不能回退到字符数。挂载与环境变量见[操作手册](OPERATIONS.md#9-s3问题级证据部署与回退)，生产金标见[验收7.7](ACCEPTANCE.md#77-s3问题级证据部署验收)。
+现有 voice 接入可按[兼容配置](OPERATIONS.md#91-兼容现有-voice-客户端)登记 tokenizer。计数使用同一精简 JSON 和 `add_special_tokens=false`，请求侧只能选择声明的交付方式。实际语音模型的 tokenizer 身份与端到端时延按[部署验收](ACCEPTANCE.md#77-s3问题级证据部署验收)核对。

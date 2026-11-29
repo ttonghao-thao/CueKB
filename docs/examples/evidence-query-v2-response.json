@@ -24,7 +24,7 @@
     "byte_count": 173,
     "profile": "standard",
     "serialization": "canonical-json-v1",
-    "token_budget": 300,
+    "token_budget": 4096,
     "token_count": 75,
     "tokenizer_id": "cuekb-unicode-lexical-v1"
   },
@@ -84,9 +84,9 @@
   },
   "package": {
     "expires_at": "2026-10-30T00:00:30Z",
-    "id": "eyJhciI6eyIxMTExMTExMS0xMTExLTQxMTEtODExMS0xMTExMTExMTExMTEiOjB9LCJjciI6eyIxMTExMTExMS0xMTExLTQxMTEtODExMS0xMTExMTExMTExMTEiOjB9LCJleHAiOjE3OTMzMTg0MzAsImlucHV0X3JldmlzaW9uIjoxLCJrYiI6WyIxMTExMTExMS0xMTExLTQxMTEtODExMS0xMTExMTExMTExMTEiXSwia2V5IjpudWxsLCJyZXF1ZXN0Ijoidm9pY2UtaW5wdXQtZXhhbXBsZSIsInNuYXBzaG90Ijoic2hhMjU2OmM2ODVkNjYyZDYyY2Q0ZWRhMzc3YzA5MmZiOTc3ZDY4MzM0OTA3OTc2ZWU2NzMwMTVlMTg3OTI5YThhMjA5MjciLCJzdWIiOm51bGwsInYiOiJjdWVrYi5ldmlkZW5jZS8yLjEifQ.eDcC8GqmcVMpTJOw1YLXtf2Vt4bka0_KwFzEwuCiKBo"
+    "id": "eyJhciI6eyIxMTExMTExMS0xMTExLTQxMTEtODExMS0xMTExMTExMTExMTEiOjB9LCJjciI6eyIxMTExMTExMS0xMTExLTQxMTEtODExMS0xMTExMTExMTExMTEiOjB9LCJleHAiOjE3OTMzMTg0MzAsImlucHV0X3JldmlzaW9uIjoxLCJrYiI6WyIxMTExMTExMS0xMTExLTQxMTEtODExMS0xMTExMTExMTExMTEiXSwia2V5IjpudWxsLCJyZXF1ZXN0IjoiZXZpZGVuY2UtaW5wdXQtZXhhbXBsZSIsInNuYXBzaG90Ijoic2hhMjU2OmM2ODVkNjYyZDYyY2Q0ZWRhMzc3YzA5MmZiOTc3ZDY4MzM0OTA3OTc2ZWU2NzMwMTVlMTg3OTI5YThhMjA5MjciLCJzdWIiOm51bGwsInYiOiJjdWVrYi5ldmlkZW5jZS8yLjEifQ.e_WisqIXSULFW6mGIjhSdx3pNuDyNOkVyqT8Xg2UIEE"
   },
-  "request_id": "voice-input-example",
+  "request_id": "evidence-input-example",
   "retrieval": {
     "candidate_groups": 1,
     "resolved_entity_ids": [

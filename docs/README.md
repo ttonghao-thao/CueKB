@@ -7,7 +7,7 @@
 | 产品范围与不变边界 | [项目核心](../PROJECT_CORE.md) |
 | 当前需求满足度、实际验证与未验收项 | [任务板](../TASK_BOARD.md) |
 | 第三方路径、字段、状态与权限 | [接口规范](API_GUIDE.md) |
-| curl/Python、证据消费、上传发布和客户端升级 | [接入说明](INTEGRATION_GUIDE.md) |
+| curl/Python、通用证据交付、上传发布和客户端升级 | [接入说明](INTEGRATION_GUIDE.md) |
 | 归属、充分性、负载、超时与系统限制 | [系统约束](SYSTEM_CONSTRAINTS.md) |
 | 当前架构、设计与六项优化映射 | [系统设计](SYSTEM_DESIGN.md) |
 | 企业知识库重构路线（已批准，阶段状态见任务板） | [重构设计](ENTERPRISE_RAG_REDESIGN.md) |

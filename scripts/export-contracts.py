@@ -131,14 +131,15 @@ def evidence_examples():
     question = "What is Product A input voltage?"
     request = EvidenceQueryRequest(
         question=question, search_query="A100", kb_ids=[kb_id],
-        request_id="voice-input-example",
+        request_id="evidence-input-example",
         context_bindings=[{
             "entity_id": entity_id, "source": "confirmed_conversation_context",
         }],
         requested_facets=[EvidenceFacetInput(
             id="input_voltage", text=question, question_span=[0, len(question)]
         )],
-        token_budget=300,
+        token_budget=4096,
+        max_model_view_bytes=2048,
     )
     fixed = datetime(2026, 10, 30, tzinfo=UTC)
     execution = SearchExecution.create(

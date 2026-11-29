@@ -187,6 +187,8 @@ async def evidence_query(
         except ValueError as exc:
             if str(exc) == "token_budget_cannot_fit_terminal_view":
                 raise ServiceError(str(exc), "TOKEN_BUDGET_TOO_SMALL", 422) from exc
+            if str(exc) == "model_view_byte_budget_cannot_fit_terminal_view":
+                raise ServiceError(str(exc), "MODEL_VIEW_BYTE_BUDGET_TOO_SMALL", 422) from exc
             if str(exc) == "context_binding_not_found_in_authorized_scope":
                 raise ServiceError(str(exc), "CONTEXT_BINDING_INVALID", 422) from exc
             raise

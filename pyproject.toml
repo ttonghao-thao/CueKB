@@ -15,7 +15,6 @@ dependencies = [
   "psycopg[binary]>=3.2,<4",
   "opensearch-py>=2.8,<4",
   "httpx>=0.28,<1",
-  "tokenizers>=0.23,<1",
 ]
 
 [project.optional-dependencies]
@@ -23,6 +22,7 @@ api = [
   "fastapi>=0.115,<1",
   "python-multipart>=0.0.20,<1",
   "uvicorn>=0.34,<1",
+  "tokenizers>=0.23,<1", # Legacy evidence voice delivery only.
 ]
 # Keep torch explicit so the production Worker can install its CPU-only wheel first.
 ingestion = ["docling>=2.25,<3", "torch"]

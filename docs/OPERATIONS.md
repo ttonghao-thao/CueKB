@@ -14,7 +14,7 @@ Python 3.11以上；Docker镜像基于Python 3.12，Compose使用PostgreSQL 17.6
 | --- | --- | --- |
 | 部署脚本 | 默认仓库根目录的 `.env.production`，也接受第一个参数指定的文件 | Compose 用该文件做变量替换，只把 compose 文件声明的值交给对应容器。同名的已导出 shell 变量优先 |
 | 本地 Python / `make run` | Settings 读取进程环境，再从当前目录的 `.env` 补充 | 默认 development / memory，无需文件或密钥。按需在根目录 `.env` 写覆盖项，例如 `CUEKB_MAX_UPLOAD_BYTES=10485760` |
-| 仓库根目录 `.env.example` | 供首次部署复制 | 唯一模板，列出全部生产 Compose 输入。省略可选项使用 Compose 默认值 |
+| 仓库根目录 `.env.example` | 供首次部署复制 | 唯一模板，列出基础 Compose 的 30 项输入。省略可选项使用 Compose 默认值 |
 
 **新服务器**在仓库根目录执行。第一条命令以 600 权限创建文件，目标已存在时拒绝覆盖。
 
@@ -25,6 +25,8 @@ docker compose --env-file .env.production config --quiet
 ```
 
 **已有服务器**沿用原 `.env.production` 或原先传给脚本的自定义文件。原模板中的可选项均有默认值，按需补充即可。若曾直接编辑并使用旧的受 Git 跟踪的模板，更新代码前先把实际文件保存为受保护的运行文件，例如在旧版本执行 `(umask 077; set -C; cat deploy/production.env.example > .env.production)`。目标已存在时保留原文件，人工合并需要的配置，确认运行文件完整后再处理模板的 Git 差异。已有本地开发 `.env` 可原样使用。
+
+**使用过校准或 voice 的服务器**在重新创建 API 前，按[校准配置](#7-相关性校准配置)或[旧语音客户端兼容](#91-兼容现有-voice-客户端)保留对应设置。两项同时启用时，在原 `.env.production` 里写一行 `COMPOSE_FILE=docker-compose.yml:deploy/compose.retrieval-calibration.yaml:deploy/compose.voice-compat.yaml`。已有其他 Compose 扩展时，将所需文件追加到原列表。每次命令均在仓库根目录执行。
 
 ### 1.2 生产必填项
 
@@ -67,9 +69,6 @@ docker compose --env-file .env.production config --quiet
 | `CUEKB_CONTEXT_MAX_CHARS` | 否 | 搜索响应累计上下文字符上限 | `12000` |
 | `CUEKB_V2_MAX_INFLIGHT` | 否 | 单个 API 进程同时借用生产检索客户端的上限，容量满时返回 503 | `16` |
 | `CUEKB_V2_MAX_EVIDENCE_BYTES` | 否 | V2 搜索 hits 的 UTF-8 JSON 字节预算上限 | `128000` |
-| `CUEKB_V2_RELEVANCE_PROFILE_PATH` | 否 | 默认空。启用人工校准时填写 API 容器内文件路径，宿主文件放在 deploy/relevance | `/etc/cuekb/relevance/profile.json` |
-| `CUEKB_EVIDENCE_VOICE_TOKENIZER_PATH` | voice 必填 | 默认空。将实际 VoiceChat tokenizer JSON 放在宿主 deploy/tokenizers，填写 API 容器内可读路径 | `/etc/cuekb/tokenizers/tokenizer.json` |
-| `CUEKB_EVIDENCE_VOICE_TOKENIZER_ID` | voice 必填 | 默认空。与路径成对配置，填与部署文件对应的不可变标识，最多 200 字符 | `voicechat@<实际提交哈希>` |
 | `CUEKB_EVIDENCE_PACKAGE_TTL_SECONDS` | 否 | 短期证据包有效期，5–300 秒 | `30` |
 | `CUEKB_EVIDENCE_RESPONSE_MAX_BYTES` | 否 | 问题级证据完整响应上限，16384–1048576 字节 | `256000` |
 
@@ -152,7 +151,7 @@ OpenSearch磁盘水位、索引只读block或服务不健康时先修复资源�
 
 ## 7. 相关性校准配置
 
-adaptive可以在未配置校准时运行，diagnostics.selection.calibration_status为not_configured。要启用评分拒收，先冻结文档、授权、模型配置revision及active generation，在代表目标语言和查询类型的独立样本上人工标注相关/不相关。用include_diagnostics=true取得真实vector、rerank及adaptive lexical分项；不要用RRF名次或最终答案当标签。只从已返回命中采样会有选择偏差，须覆盖候选边界、无答案和困难负例，再独立验收。
+基础部署支持 ranked 和 adaptive。默认未启用人工校准，adaptive 的 `diagnostics.selection.calibration_status=not_configured`。人工校准用于在特定绑定下拒收低相关候选。启用前先冻结文档、授权、模型配置 revision 和 active generation，在代表目标语言、知识库及查询类型的样本上人工标注相关与不相关。用include_diagnostics=true取得真实vector、rerank及adaptive lexical分项；不要用RRF名次或最终答案当标签。只从已返回命中采样会有选择偏差，须覆盖候选边界、无答案和困难负例，再独立验收。
 
 校准输入为JSONL，每行一个人工标注评分；下面仅展示格式，实际值应从冻结运行复制，不能直接用于生产：
 
@@ -171,7 +170,19 @@ channel为vector、rerank或lexical；lexical是0—1的字面覆盖比例，其
 
 工具不调用模型/数据库；仅用calibration行在有限观察阈值中选择满足样本内误收上限且召回最高的阈值，拒绝无可用阈值、混合绑定、泄漏家族和不足标签。输出dataset hash、经验误收/召回和profile hash；test行只检查隔离，不参与拟合，效果需独立检索评测确认。每通道至少5正例、5负例及2家族只是工具下限。CLI不覆盖已有输出文件，应给新文件名，避免无意替换已发布配置。
 
-生产Compose只读挂载deploy/relevance到API的/etc/cuekb/relevance；确保容器UID 10001能读取文件，在.env.production设置`CUEKB_V2_RELEVANCE_PROFILE_PATH=/etc/cuekb/relevance/profile.json`后重新创建API服务。本地运行可设置绝对路径。校准JSON已加入gitignore，不含原文、query或凭据，但仍按运行配置保管。初次部署留空即可，不提供默认通用阈值。
+通过独立 Compose 文件启用校准。将文件放入 `deploy/relevance`，让容器 UID 10001 可读。在已有运行文件 `.env.production` 中填写以下两行。路径在启用此扩展时必填，指向 API 容器内的校准 JSON。
+
+```dotenv
+COMPOSE_FILE=docker-compose.yml:deploy/compose.retrieval-calibration.yaml
+CUEKB_V2_RELEVANCE_PROFILE_PATH=/etc/cuekb/relevance/profile.json
+```
+
+```sh
+docker compose --env-file .env.production config --quiet
+docker compose --env-file .env.production up -d --no-build --no-deps --force-recreate api
+```
+
+校准按部署生效。启用前应覆盖此部署中共享该绑定的知识库和语种。本地 Python 可在 `.env` 指定绝对路径。校准 JSON 受 gitignore 保护，按运行配置保管。停用时从 `COMPOSE_FILE` 移去校准文件，再重新创建 API。
 
 请求绑定精确匹配时状态applied；rerank阈值优先，否则向量/字面覆盖已校准信号按OR接受，无适用信号的候选保持未评估。模型、索引、配置或路径不匹配时状态binding_mismatch，门控不应用，继续有界检索且充分性仍unassessed；监控此状态，不把它当成低相关性已过滤。损坏、不可读或超限文件不再使检索返回409：响应以degraded_reasons=relevance_profile_invalid明确诊断，继续未校准检索且不使用失效阈值；adaptive的calibration_status=not_configured表示没有有效校准，需同时检查degraded_reasons。旧词法revision的有效文件返回binding_mismatch。修复文件或将CUEKB_V2_RELEVANCE_PROFILE_PATH留空后重新创建API，随后核对诊断；不会自动生成替代阈值。换generation或模型后重新录制/校准/验收，不只手工改绑定掩盖变化。
 
@@ -220,9 +231,7 @@ PDF/OCR仍需部署环境中可用的Docling解析/OCR资源；CPU运行不等�
 
 ## 9. S3问题级证据部署与回退
 
-S3本身没有新增数据库迁移，也不改变OpenSearch mapping。若当前部署早于审核修复提交`8a5aacc`，先按第8节构建同一提交之后的API与Worker并执行0003升级；不能只替换S3 API却保留旧Worker/schema。已部署该版本、`cuekb-db check`通过且文档已用S1重处理/发布时，无需再次升级、重建Worker或generation。本批增加API代码、tokenizers运行依赖、OpenAPI和只读tokenizer目录，因此必须重建并重新创建API容器；只重启旧容器不会加载新接口或挂载。
-
-部署前从实际VoiceChat运行镜像确认tokenizer文件和不可变revision。不要从名称相似的公开模型猜文件；文件hash、VoiceChat镜像/提交与配置ID一起记录。若暂不验证voice，可保持两项配置为空，standard请求可用，voice请求预期409。部署命令：
+若部署早于审核修复 `8a5aacc`，先完成第 8 节的保留数据升级。当前 schema 检查通过后，安装问题级接口及通用字节预算只需重建 API 镜像并重新创建 API 容器。标准交付可直接使用基础 Compose。已有客户端仍发送 `delivery_profile=voice` 时，先检查第 9.1 节。
 
 ```bash
 set -e
@@ -235,9 +244,7 @@ docker compose --env-file .env.production exec -T api cuekb-db check
 curl --fail --silent --show-error http://127.0.0.1:8085/v2/ready
 ```
 
-自定义API镜像标签时把构建目标改为`.env.production`中`CUEKB_API_IMAGE`的实际值。Compose将宿主`deploy/tokenizers`只读挂载到`/etc/cuekb/tokenizers`；目录随仓库存在，文件须让容器UID10001可读。配置变化需要`force-recreate api`。`CUEKB_EVIDENCE_PACKAGE_TTL_SECONDS`默认30、范围5—300；`CUEKB_EVIDENCE_RESPONSE_MAX_BYTES`默认256000、范围16384—1048576，调大不替代消费预算或负载验收。
-
-应用回退不改数据库：
+自定义 API 镜像标签时用 `.env.production` 中 `CUEKB_API_IMAGE` 的值构建。应用回退使用原镜像与对应的 Compose 配置。跨版本回退时，若客户端已经发送 `max_model_view_bytes`，先切换到旧版本支持的请求。
 
 ```bash
 docker compose --env-file .env.production stop api
@@ -245,4 +252,21 @@ CUEKB_API_IMAGE=cuekb-api:before-s3 docker compose --env-file .env.production up
 curl --fail --silent --show-error http://127.0.0.1:8085/v2/ready
 ```
 
-回退后voice-service-agent必须继续使用尚未切换的问题级契约版本，或按联合发布矩阵回退消费者；未知路径/契约不得静默改为重复`/v2/search`。现场金标、package复验、tokenizer身份与时延采集见[验收7.7](ACCEPTANCE.md#77-s3问题级证据部署验收)。
+现场金标、证据包复验和时延采集按[问题级验收](ACCEPTANCE.md#77-s3问题级证据部署验收)执行。
+
+### 9.1 兼容现有 voice 客户端
+
+已使用 `cuekb.evidence/2.1` voice 的客户端仍可按登记文件接收精确计数。启用时两项均必填。先把当前消费端实际使用的 Hugging Face `tokenizer.json` 放在 `deploy/tokenizers/`，容器 UID 10001 需可读。路径指向 API 内文件。ID 最长 200 字符，使用与该文件对应的不可变标识。如果消费端已固定预期 ID，请沿用原值。
+
+```dotenv
+COMPOSE_FILE=docker-compose.yml:deploy/compose.voice-compat.yaml
+CUEKB_EVIDENCE_VOICE_TOKENIZER_PATH=/etc/cuekb/tokenizers/tokenizer.json
+CUEKB_EVIDENCE_VOICE_TOKENIZER_ID=voicechat@<实际提交哈希>
+```
+
+```sh
+docker compose --env-file .env.production config --quiet
+docker compose --env-file .env.production up -d --no-build --no-deps --force-recreate api
+```
+
+使用现有客户端验证 query/validate 和计数，必要时复验文件 hash。客户端改为 standard 后可移除该扩展并重新创建 API。精确注入预算仍由调用方对最终封装测量。

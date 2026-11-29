@@ -537,9 +537,10 @@ class V2RetrievalService:
         plans, costs = {}, {}
         for position, item in enumerate(ordered):
             execution.checkpoint()
-            if adaptive:
+            if adaptive and profile is not None:
                 decision = accepts(profile, vector=vector.get(item), rerank=state.rerank_scores.get(item),
-                    lexical=literal_coverage(request.selection_query or request.query, current[item]),
+                    lexical=literal_coverage(request.selection_query or request.query, current[item])
+                    if profile.lexical_min_score is not None else 0.0,
                     keyword=item in keyword, related=item in related)
                 state.selection.assessed += decision is not None
                 if decision is False:
@@ -767,10 +768,15 @@ class V2RetrievalService:
             query_vector = await self._recall(request, state, execution, query_vector)
             await self._read(lambda: self._candidate_snapshot(request, state, principal, execution, True))
             filtered = state.counts.union - len(state.ordered)
-            missing_facets = (request.selection_mode == "adaptive" and any(
-                not any(tokens(facet) <= tokens(chunk.source_text) for chunk in state.chunks.values())
-                for facet in request.query_facets
-            ))
+            missing_facets = False
+            if request.selection_mode == "adaptive" and request.query_facets:
+                uncovered_facets = [tokens(facet) for facet in request.query_facets]
+                for chunk in state.chunks.values():
+                    terms = tokens(chunk.source_text)
+                    uncovered_facets = [facet for facet in uncovered_facets if not facet <= terms]
+                    if not uncovered_facets:
+                        break
+                missing_facets = bool(uncovered_facets)
             can_refill = (
                 not execution.refill_used and ((filtered > 0 and len(state.ordered) < request.top_k) or missing_facets)
                 and execution.remaining_ms() >= self.settings.v2_refill_min_remaining_ms

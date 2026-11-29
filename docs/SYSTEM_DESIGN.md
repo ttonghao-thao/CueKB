@@ -1,6 +1,6 @@
 # 当前系统设计
 
-更新：2026-11-29。本文是当前架构与设计的主文档；接口字段在[接口规范](API_GUIDE.md)，验证方法在[验收方法](ACCEPTANCE.md)，实际需求复核/验证结果及未验收项只在[任务板](../TASK_BOARD.md)维护。全部CueKB接口、处理链与验证统一为V2。
+更新于 2026-11-29。本文是当前架构与设计的主文档；接口字段在[接口规范](API_GUIDE.md)，验证方法在[验收方法](ACCEPTANCE.md)，实际需求复核/验证结果及未验收项只在[任务板](../TASK_BOARD.md)维护。全部CueKB接口、处理链与验证统一为V2。
 
 ## 1. 模块与权威边界
 
@@ -18,6 +18,7 @@
 | api/middleware.py、services/execution.py、api/v2_dependencies.py | 完整ASGI请求绝对时限、阶段统计、原生异步transport复用及进程内容量边界 |
 | portal/ | 同源静态管理门户，V2支持ranked/adaptive选择；始终单独展示命中原文，按真实chunk身份补充必要/相关上下文，保留预算及依赖缺失提示 |
 | admin.py | Portal之外的HTTP管理命令，创建/列举KB、签发业务Key及授权；不绕过API直接写库 |
+| services/evidence_query.py | 以查询结果和最终权威快照评估问题项，交付整组原文、条件、稳定出处与短期证据包 |
 
 OpenSearch只返回候选ID/分数，不作为正文或权限权威。所有返回正文、归属、出处与关系来自PG，最终新事务复验；原件存储只供解析与授权下载。生产要求PG+OS，memory后端只为开发与测试。
 
@@ -90,7 +91,7 @@ apply锁定计划、未发布版本并校验全部事实，冻结manifest摘要�
 
 每个请求的InformationSelector、候选、已选集合和覆盖观察独立。必要条件、表头及归属保持真实身份；已包含在必要上下文的同一块不再次占主结果名额。可选近邻排除其他结果已返回的块，并要求同原始单元、明确条件/例外链接或新增查询信息，避免单凭邻近注入无关介绍。共享必要依赖仍可重复序列化，实际重复字节完整计费，现有契约不改成悬空ID引用。
 
-可选校准文件由`scripts/calibrate-retrieval.py`从冻结人工标签生成，按Embedding、Reranker、配置revision、active generation、词法revision及检索路径绑定。重排校准存在时优先使用；否则使用已校准向量/字面覆盖信号的OR接受策略，无适用分数时保留unassessed候选。未配置或绑定失配明确诊断，不能把未经校准的分数断崖、RRF名次或本查询归一化值当成无答案概率。
+校准是进阶检索能力，基础部署使用 RRF、可选重排和证据覆盖选择。可选文件从冻结人工标签生成，按 Embedding、Reranker、配置 revision、active generation、词法 revision 及检索路径绑定。部署与验证入口见[相关性校准](OPERATIONS.md#7-相关性校准配置)。重排校准存在时优先使用；否则使用已校准向量/字面覆盖信号的OR接受策略，无适用分数时保留unassessed候选。未配置或绑定失配明确诊断，不能把未经校准的分数断崖、RRF名次或本查询归一化值当成无答案概率。
 
 动态选择在候选耗尽、无新收益或到达数量/字节/上下文预算时停止；deadline始终覆盖整个流程。诊断的字面facet观察与evidence_status均不认证问题已完整回答。可选selection_query补充原始问题的选择语境，实际召回仍使用query，不能从短query恢复被消费端省略的信息。
 
@@ -141,7 +142,7 @@ generation维护锁阻止内容写入，查询继续。重建读取PG已存事�
 
 PG持久化document_graphs/document_nodes/evidence_edges/retrieval_units/retrieval_unit_nodes/scope_assertions；节点父子、边端点和检索映射均有版本约束。必要闭包最多3层、16个节点，循环/超限标limited；结构/顺序边本身不是必要关系。显式脚注缺定义会阻塞相关片段发布。complete只表示已识别结构的完整性，不认证OCR、隐含关系或回答充分性。Docling表格序列化位置标coarse，不伪造PDF单元格精确坐标。
 
-处理修订evidence-v2.5冻结unicode-lexical-v1分窗预算320及1200字符上限；按句子/列表边界切分，强制续片仍带依赖。该CPU词法预算不是实际Embedding/Nano tokenizer计数；模型精确负载与问题级支持判定属于后续S3/S4。完整长段保留在源树，不随窗口被截去。
+处理修订 evidence-v2.5 冻结 unicode-lexical-v1 分窗预算 320 及 1200 字符上限。按句子或列表边界切分，强制续片仍带必要依赖。完整长段存于源树，目标模型负载由使用它的请求和调用方分别计量。
 
 上传content_kind=general声明非产品文档，未存在明确产品/套件冲突的正文可规则确认，不要求逐片段绑定产品；范围断言保存product not_applicable，搜索原有applicability仍unknown以兼容严格V2客户端。source_metadata保存语言、负责人、生效区间及来源策略引用；声明不自动提高权威或授予访问权限。
 
@@ -155,6 +156,8 @@ Worker在save_ready的同一事务保存事实、树、范围和单元映射；�
 
 `structured-support-1`先做Unicode形态归一及受控storage/shipping概念归一，然后要求facet业务词全部出现在主事实与必要上下文中。主体须来自确认binding、问题显式主体或通用资料；单个问题出现多个有依据主体时clarify。同主体、相同限定下数值或极性不兼容时conflict。支持校准器尚未配置，因此entailed保留在契约但当前不输出；部分词相似、旧结构、依赖或出处不足均为unassessed。
 
-Delivery先形成完整审计组，再生成只含decision、facet映射、必要条件和missing的model_view。标准视图用固定内置tokenizer；voice视图从只读部署目录加载与目标镜像一致的tokenizer JSON。选择器按`canonical-json-v1`对完整model_view排序键、保留Unicode且无空白序列化后精确计数，超预算整组回退并同步改变facet状态，不裁剪条件。没有不同检索计划，continuation保持false，防止消费者把缺项解释为自动二次调用许可。
+交付先形成审计组，再投影精简视图。标准视图按 `canonical-json-v1` 计 UTF-8 字节和固定 Unicode 词法单位。预算不足时重新投影整组证据、必要条件、关联问题项、来源和终态。冲突至少包含一对有真实差异的证据，无法同时交付时保留无法评估状态。已部署 voice 客户端的计数适配位于 `services/token_budget.py`，基础部署仅需标准视图。目标模型的最终工具输入在调用端计量。`continuation` 当前保持 false。
+
+长问题的完整原文保留用于召回和支持评估。只有满足搜索接口长度约束的子问题进入内部补召回提示。问题级接口消费原文和必要上下文，省略每条候选的分项分数诊断。补召回检查复用每段的词项集合。
 
 响应包用API Key pepper签名，绑定principal/API Key、KB、request ID、input revision、内容/ACL修订、快照及短期过期时间。`/v2/evidence/validate`复验签名、原request ID、调用主体、权限和当前修订，返回valid/stale，不返回旧正文；篡改、跨请求和跨主体均拒绝。该门禁降低查询到正式回答之间的撤权窗口，已经注入模型或播放的内容仍由消费者取消/会话机制负责。

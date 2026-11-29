@@ -229,6 +229,9 @@ class V2SearchFilters(SearchFilters):
     document_ids: list[UUID] = Field(default_factory=list, max_length=100)
 
 
+MAX_SEARCH_FACET_CHARS = 200
+
+
 class V2SearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -244,7 +247,7 @@ class V2SearchRequest(BaseModel):
     include_diagnostics: bool = False
     selection_mode: Literal["ranked", "adaptive"] = "ranked"
     selection_query: str | None = Field(default=None, min_length=1, max_length=2000)
-    query_facets: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list, max_length=8)
+    query_facets: list[Annotated[str, Field(min_length=1, max_length=MAX_SEARCH_FACET_CHARS)]] = Field(default_factory=list, max_length=8)
 
     @model_validator(mode="after")
     def unique_kbs(self) -> "V2SearchRequest":
@@ -443,6 +446,8 @@ class V2SearchResponse(BaseModel):
 
 
 EVIDENCE_CONTRACT_REVISION = "cuekb.evidence/2.1"
+MAX_MODEL_VIEW_BYTES = 128 * 1024
+MAX_MODEL_VIEW_FACET_LABEL_CHARS = 4000
 
 
 class EvidenceFacetInput(BaseModel):
@@ -483,6 +488,10 @@ class EvidenceQueryRequest(BaseModel):
     delivery_profile: Literal["standard", "voice"] = "standard"
     max_groups: int = Field(default=5, ge=1, le=5)
     token_budget: int = Field(default=120, ge=32, le=4096)
+    max_model_view_bytes: int | None = Field(
+        default=None, ge=128, le=MAX_MODEL_VIEW_BYTES,
+        description="UTF-8 byte budget for canonical model_view, in addition to token_budget.",
+    )
     timeout_ms: int | None = Field(default=None, ge=100, le=10000)
     request_id: str | None = Field(default=None, min_length=1, max_length=128)
     input_revision: int = Field(default=1, ge=1, le=2147483647)
@@ -628,7 +637,7 @@ class EvidenceDelivery(BaseModel):
     profile: Literal["standard", "voice"]
     serialization: Literal["canonical-json-v1"] = "canonical-json-v1"
     tokenizer_id: str = Field(min_length=1, max_length=200)
-    byte_count: int = Field(ge=2, le=131072)
+    byte_count: int = Field(ge=2, le=MAX_MODEL_VIEW_BYTES)
     token_count: int = Field(ge=1, le=4096)
     token_budget: int = Field(ge=32, le=4096)
 
@@ -637,7 +646,9 @@ class EvidenceModelItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
-    for_: str = Field(alias="for", serialization_alias="for", min_length=1, max_length=4000)
+    for_: str = Field(
+        alias="for", serialization_alias="for", min_length=1, max_length=MAX_MODEL_VIEW_FACET_LABEL_CHARS,
+    )
     text: str = Field(min_length=1, max_length=16000)
     conditions: list[str] = Field(default_factory=list, max_length=40)
 

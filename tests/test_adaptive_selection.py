@@ -59,6 +59,20 @@ def test_older_lexical_calibration_is_binding_mismatch_instead_of_http_conflict(
     assert result.diagnostics.selection.assessed == 0
 
 
+def test_adaptive_without_calibration_or_score_diagnostics_skips_lexical_scoring(monkeypatch):
+    _, _, _, _, service, request = fixture(count=1, texts=["Price: 20 USD."])
+    request.query, request.selection_mode = "price", "adaptive"
+    request.include_diagnostics = False
+
+    def unexpected_score(*args):
+        pytest.fail("lexical score calculated without a calibration or score diagnostics")
+
+    monkeypatch.setattr("cuekb.services.retrieval_v2.literal_coverage", unexpected_score)
+    result = service.search_evidence(request)
+    assert result.hits and not result.hits[0].stage_scores
+    assert result.diagnostics.selection.calibration_status == "not_configured"
+
+
 @pytest.mark.parametrize("mode", ["ranked", "adaptive"])
 def test_budget_skips_large_candidate_and_returns_next_usable_fact(mode):
     _, chunks, _, _, service, request = fixture(count=2, texts=["x" * 8000, "Input: 12 V."])

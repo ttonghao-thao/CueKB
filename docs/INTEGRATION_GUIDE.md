@@ -208,7 +208,7 @@ docker compose --env-file .env.production exec -T api \
 
 ## 8. 问题级证据接入
 
-回答系统每个稳定的`input_item_id + input_revision`调用一次`POST /v2/evidence/query`。传完整ASR问题；可提供用于召回的search_query，但不能删除产品、属性、条件、否定和用户限定。已经由会话或用户确认的目录实体放入context_bindings；模型猜测不得标成confirmed。多个已确认实体会作为一个候选过滤集合并在最终权威快照复验；问题没有明确指出其中哪个主体时仍返回clarify，不能任选一个。可可靠拆分的子问题逐项放入requested_facets，并保留原问题精确span；无法可靠拆分时省略，由CueKB保守地按明确问号/分号处理。
+每个稳定的输入与修订调用一次 `POST /v2/evidence/query`。提交完整问题，可以提供用于召回的 `search_query`。用原问题保留业务主体、属性、条件、否定和用户限定。已经由会话或用户确认的目录实体放入context_bindings；模型猜测不得标成confirmed。多个已确认实体会作为一个候选过滤集合并在最终权威快照复验；问题没有明确指出其中哪个主体时仍返回clarify，不能任选一个。可可靠拆分的子问题逐项放入requested_facets，并保留原问题精确span；无法可靠拆分时省略，由CueKB保守地按明确问号/分号处理。
 
 ```sh
 curl --fail --silent --show-error "$CUEKB_BASE_URL/v2/evidence/query" \
@@ -216,7 +216,7 @@ curl --fail --silent --show-error "$CUEKB_BASE_URL/v2/evidence/query" \
   -H 'Content-Type: application/json' --data-binary @evidence-request.json
 ```
 
-客户端严格校验`contract_revision=cuekb.evidence/2.1`及完整嵌套DTO。只把响应`model_view`注入回答模型；按`delivery.serialization=canonical-json-v1`序列化时应得到相同token计数，不要重新把完整evidence/sources/timings拼入模型，也不要按top-k、score或候选顺序二次决定答案。按decision终结本次工具调用：answer/partial_answer回答一次；clarify只提响应给出的澄清；insufficient/conflict明确说明限制或冲突。`continuation.allowed=false`时禁止为同一输入改写查询再次调用。
+新应用使用默认 standard，按需要发送 `max_model_view_bytes`，例如 `2048`。若以字节预算为主，可同时给出 `token_budget=4096`，保留有界词法计数。客户端严格校验 `contract_revision=cuekb.evidence/2.1` 及完整 DTO。精简交付取 `model_view`，审计和出处取 `evidence` 与 `sources`。各模型在实际注入前按最终文本和外层封装测量 token；客户端裁减时保留整组原文与条件，并同步处理缺项及冲突。按decision终结本次工具调用：answer/partial_answer回答一次；clarify只提响应给出的澄清；insufficient/conflict明确说明限制或冲突。`continuation.allowed=false`时禁止为同一输入改写查询再次调用。
 
 在提交模型回答或开始正式语音前，用相同业务Key复验package：
 
@@ -229,4 +229,4 @@ curl --fail --silent --show-error "$CUEKB_BASE_URL/v2/evidence/validate" \
 
 `REQUEST_ID`必须沿用query中的同一值。valid才可提交；stale重新执行当前input revision的一次问题级请求，旧包和已生成未播放正文丢弃。403/409/429/503/504是权限、契约、容量或依赖故障，不转换成“知识库没有资料”。客户端timeout应覆盖服务器上限与网络余量，但取消或超时后不能并发发起多个语义等价请求。
 
-voice请求必须由运行方先登记与实际VoiceChat镜像一致的tokenizer revision。调用方记录CueKB trace、input revision、decision、facet状态、model_view实际token、查询耗时、复验状态和工具调用次数；不记录API Key或私有完整正文。CueKB编码通过不代表voice-service-agent已经切换状态机，调用方适配及真实GPU/音频验收仍按其任务板执行。
+调用方可记录 trace、input revision、decision、facet 状态、视图字节数、实际注入 token、时延、复验状态及调用次数。日志只保留诊断所需的元数据。现有固定发送 voice 的客户端按[兼容配置](OPERATIONS.md#91-兼容现有-voice-客户端)部署；迁移时在调用方切换到 standard 并对最终封装复验精确预算。

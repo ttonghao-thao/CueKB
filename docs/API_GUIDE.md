@@ -325,7 +325,7 @@ status=complete表示已识别规范结构已保存，仍不认证OCR/语义充�
 
 ## 9. 问题级证据接口
 
-`POST /v2/evidence/query`是外部回答系统的回答资格接口，要求KB read。它在一次有界请求内复用BM25、向量、adaptive选择和最多一次内部扩大召回，再逐问题项检查主体、必要上下文、S1源节点、条件、冲突和最终权限快照。它不生成自然语言回答。`POST /v2/search`仍用于搜索、调试和检索评测，其`evidence_status=unassessed`不替代本接口。
+`POST /v2/evidence/query` 提供问题级证据，要求 KB read。一次有界请求完成混合召回、adaptive 选择、至多一次内部补召回，以及逐问题项的主体、必要上下文、S1 源节点、条件、冲突和权限复验。文档检索、调试和检索评测使用 `POST /v2/search`。
 
 严格、可运行的合成夹具见[请求](examples/evidence-query-v2-request.json)和[响应](examples/evidence-query-v2-response.json)。请求主要字段：
 
@@ -335,9 +335,11 @@ status=complete表示已识别规范结构已保存，仍不认证OCR/语义充�
 | question / search_query | question为完整当前问题，最长2000字符；search_query可省略，不能用它改变问题项含义 |
 | kb_ids / filters | 沿用授权KB与V2过滤；服务端先鉴权再检索 |
 | context_bindings | 最多8个已确认目录实体；source只接受confirmed_conversation_context或user_selection；实体须存在于本次授权KB。单个绑定下推product_entity_id，多个绑定下推product_entity_ids，并在PG最终复验同一集合 |
-| requested_facets | 最多8项，id唯一；question_span是Python/Unicode code point的半开区间`[start,end)`，text必须与该区间对应文本完全一致；省略时按显式问号/分号有界拆分，无法拆分则整句一个facet |
-| delivery_profile | standard或voice；只改变交付视图tokenizer，不改变事实判断 |
-| max_groups / token_budget | 最多1—5组；完整model_view按登记tokenizer精确计数，预算32—4096；不能切掉半组或必要条件 |
+| requested_facets | 最多 8 项，每项由唯一 id、最长 500 字符的原文和 Unicode code point 半开区间 `[start,end)` 组成。省略时按问号或分号保守拆分，超过 8 项或无法拆分时按完整问题评估 |
+| delivery_profile | 默认 standard，适用于任意调用方。voice 为可显式启用的现有客户端兼容配置 |
+| max_groups | 最多返回 1–5 组证据，默认 5 |
+| token_budget | 32–4096，默认 120。standard 使用固定 Unicode 词法单位，voice 使用登记文件的 token |
+| max_model_view_bytes | 可选，128–131072。完整精简视图的 UTF-8 字节上限，和 token_budget 同时生效。省略时适用 131072 字节的视图硬上限 |
 | timeout_ms | 可选100—10000，只能缩短服务器总deadline |
 | request_id / input_revision | 调用链和当前输入修订；不参与授权 |
 
@@ -353,9 +355,13 @@ status=complete表示已识别规范结构已保存，仍不认证OCR/语义充�
 | insufficient | 说明当前无法确认；区分assessment.limitations与知识缺失 |
 | conflict | 展示conflicts对应证据，不任选一个值 |
 
-`evidence`是完整审计组，包含主体、原文statement、required_context、conditions、完整性和来源短ID；`sources`把短ID映射到当前document/version/chunk/node/anchor。`model_view`是可直接注入模型的精简视图，不含UUID、排序分数和调试候选。任何因token预算移除的组会同步从facet引用中移除并将该项降为unassessed。`delivery.serialization=canonical-json-v1`表示对`model_view`按UTF-8、Unicode原字符、对象键排序、无额外空白的紧凑JSON计数；`delivery.byte_count/token_count`分别是该完整字符串的UTF-8字节数和精确token数，后者必须小于等于请求预算。`retrieval.resolved_entity_ids`回显本次已核验的确认绑定，不包含模型猜测候选。
+`evidence` 是完整审计组，包含主体、原文、必要上下文、适用条件、完整性和来源短 ID。`sources` 把短 ID 映射到当前 document/version/chunk/node/anchor，`model_view` 提供精简证据，`retrieval.resolved_entity_ids` 回显本次核验的确认绑定。
 
-`delivery_profile=standard`固定使用`cuekb-unicode-lexical-v1`。voice必须由运行方登记实际VoiceChat `tokenizer.json`和不可变revision；未配置、文件损坏或不可读分别返回409 `VOICE_TOKENIZER_NOT_CONFIGURED/VOICE_TOKENIZER_INVALID/VOICE_TOKENIZER_UNAVAILABLE`，不会用字符数冒充Nano token。当前词法支持器含少量受控形态与storage/shipping概念归一；其他同义改写可能保守返回unassessed，必须通过标注集扩展并重新验收，不能把高相关分数升级为direct。
+`canonical-json-v1` 将整个 `model_view` 按对象键排序、保留 Unicode 原字符、无额外空白地序列化。`delivery.byte_count` 是该 JSON 的 UTF-8 字节数，`token_count` 使用该 profile 定义的计数单位。超预算按整组移除，原文与必要条件一同保留或移除。失去依据的项改为 `unassessed`，同步清理组、引用、来源和终态。冲突的对立证据须成对保留。超过字节上限时标明 `model_view_byte_budget_insufficient`，最小终态视图也放不下时返回 HTTP 422 `MODEL_VIEW_BYTE_BUDGET_TOO_SMALL`。完整审计响应另受服务器字节上限约束。
+
+standard 使用 `cuekb-unicode-lexical-v1` 提供固定词法计数。调用方使用实际工具封装和模型 tokenizer 单独计量最终输入。既有 voice 客户端须启用[兼容配置](OPERATIONS.md#91-兼容现有-voice-客户端)，登记缺失、无效或不可加载时返回 HTTP 409 `VOICE_TOKENIZER_NOT_CONFIGURED/VOICE_TOKENIZER_INVALID/VOICE_TOKENIZER_UNAVAILABLE`。增量请求字段 `max_model_view_bytes` 在服务升级后可用，2.1 响应 DTO 保持兼容。
+
+当前词法支持器包含少量受控形态和 storage/shipping 概念归一。其他同义改写可能返回 `unassessed`，增加规则须使用标注集复核。
 
 `continuation.allowed`当前始终false。服务内部已经完成允许的一次扩大召回；没有不同且受约束的后续计划时返回`answered`或`no_distinct_retrieval_plan`，调用方不能自行构造token或重复调用同一输入。
 

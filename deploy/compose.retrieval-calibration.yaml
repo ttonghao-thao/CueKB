@@ -1,0 +1,12 @@
+---
+services:
+  api:
+    environment:
+      CUEKB_V2_RELEVANCE_PROFILE_PATH: ${CUEKB_V2_RELEVANCE_PROFILE_PATH:?set CUEKB_V2_RELEVANCE_PROFILE_PATH}
+    volumes:
+      - type: bind
+        source: ./deploy/relevance
+        target: /etc/cuekb/relevance
+        read_only: true
+        bind:
+          create_host_path: false

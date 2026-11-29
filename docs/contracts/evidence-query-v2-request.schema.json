@@ -187,6 +187,21 @@
       "title": "Max Groups",
       "type": "integer"
     },
+    "max_model_view_bytes": {
+      "anyOf": [
+        {
+          "maximum": 131072,
+          "minimum": 128,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "UTF-8 byte budget for canonical model_view, in addition to token_budget.",
+      "title": "Max Model View Bytes"
+    },
     "question": {
       "maxLength": 2000,
       "minLength": 1,

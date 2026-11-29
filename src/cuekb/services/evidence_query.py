@@ -16,13 +16,15 @@ from typing import Any
 from uuid import UUID
 
 from cuekb.schemas import (
+    MAX_MODEL_VIEW_BYTES,
+    MAX_MODEL_VIEW_FACET_LABEL_CHARS,
+    MAX_SEARCH_FACET_CHARS,
     EvidenceAssessment,
     EvidenceClarification,
     EvidenceClarificationOption,
     EvidenceConflict,
     EvidenceContinuation,
     EvidenceDelivery,
-    EvidenceFacetInput,
     EvidenceFacetResult,
     EvidenceGroup,
     EvidenceModelItem,
@@ -159,7 +161,12 @@ class _Candidate:
     complete: bool
     confirmed_subject: bool
     source_refs: list[tuple[str, EvidenceSourceRef]]
-    partial_facets: set[str]
+
+
+@dataclass(frozen=True)
+class _Facet:
+    id: str
+    text: str
 
 
 class EvidenceQueryService:
@@ -193,9 +200,9 @@ class EvidenceQueryService:
         return await result if inspect.isawaitable(result) else result
 
     @staticmethod
-    def _facets(request: EvidenceQueryRequest) -> list[EvidenceFacetInput]:
+    def _facets(request: EvidenceQueryRequest) -> list[_Facet]:
         if request.requested_facets:
-            return request.requested_facets
+            return [_Facet(facet.id, facet.text) for facet in request.requested_facets]
         spans = []
         for match in re.finditer(r"[^?？;；]+[?？;；]?", request.question):
             start, end = match.span()
@@ -208,11 +215,7 @@ class EvidenceQueryService:
         if not spans or len(spans) > 8:
             spans = [(0, len(request.question))]
         return [
-            EvidenceFacetInput(
-                id=f"f{index}",
-                text=request.question[start:end],
-                question_span=[start, end],
-            )
+            _Facet(f"f{index}", request.question[start:end])
             for index, (start, end) in enumerate(spans, 1)
         ]
 
@@ -253,8 +256,8 @@ class EvidenceQueryService:
             ),
             selection_mode="adaptive",
             selection_query=request.question,
-            query_facets=[facet.text for facet in facets],
-            include_diagnostics=True,
+            query_facets=[facet.text for facet in facets if len(facet.text) <= MAX_SEARCH_FACET_CHARS],
+            include_diagnostics=False,
         )
         for attempt in range(2):
             result = await self.retrieval.search_evidence_async(
@@ -415,7 +418,6 @@ class EvidenceQueryService:
                 binding_ids and subject.entity_id is not None and subject.entity_id in binding_ids
             ),
             source_refs=refs,
-            partial_facets=set(),
         )
 
     def _assemble(self, request, facets, result, authority, principal, tokenizer, execution):
@@ -436,7 +438,6 @@ class EvidenceQueryService:
                 overlap = terms & candidate.terms
                 if not terms or not overlap:
                     continue
-                candidate.partial_facets.add(facet.id)
                 subject_explicit = (
                     len(binding_ids) == 1
                     or candidate.subject.resolution == "general"
@@ -466,8 +467,9 @@ class EvidenceQueryService:
                 continue
             conflict = self._conflict(direct)
             if conflict is not None:
-                supports[facet.id], facet_candidates[facet.id] = "conflicting", direct
-                conflict_reasons[facet.id] = conflict
+                reason, left, right = conflict
+                supports[facet.id], facet_candidates[facet.id] = "conflicting", [left, right]
+                conflict_reasons[facet.id] = reason
             elif direct:
                 supports[facet.id], facet_candidates[facet.id] = "direct", direct
             elif partial or result.retrieval_status == "degraded":
@@ -541,9 +543,9 @@ class EvidenceQueryService:
                 if left.subject_key != right.subject_key or left.qualifiers != right.qualifiers:
                     continue
                 if left.negative != right.negative:
-                    return "opposite_polarity"
+                    return "opposite_polarity", left, right
                 if left.values and right.values and left.values != right.values:
-                    return "incompatible_values"
+                    return "incompatible_values", left, right
         return None
 
     @staticmethod
@@ -614,7 +616,23 @@ class EvidenceQueryService:
         request, tokenizer, limitations,
     ):
         retained = list(groups)
+        max_bytes = request.max_model_view_bytes or MAX_MODEL_VIEW_BYTES
         while True:
+            incomplete_conflicts = {
+                facet_id for facet_id in conflict_reasons
+                if sum(facet_id in group.supports for group in retained) < 2
+            }
+            if incomplete_conflicts:
+                if "conflict_evidence_incomplete" not in limitations:
+                    limitations.append("conflict_evidence_incomplete")
+                complete_groups = []
+                for group in retained:
+                    remaining_supports = [
+                        facet_id for facet_id in group.supports if facet_id not in incomplete_conflicts
+                    ]
+                    if remaining_supports:
+                        complete_groups.append(group.model_copy(update={"supports": remaining_supports}))
+                retained = complete_groups
             results = []
             for facet in facets:
                 evidence_ids = [
@@ -623,8 +641,6 @@ class EvidenceQueryService:
                 support = supports[facet.id]
                 if support in {"direct", "ambiguous", "conflicting"} and not evidence_ids:
                     support = "unassessed"
-                if support == "conflicting" and len(evidence_ids) < 2:
-                    support = "unassessed"
                 results.append(EvidenceFacetResult(
                     id=facet.id, text=facet.text, support=support, evidence_ids=evidence_ids
                 ))
@@ -632,33 +648,38 @@ class EvidenceQueryService:
             missing = [
                 facet.id for facet in results if facet.support in {"absent", "unassessed"}
             ]
-            model_view = EvidenceModelView(
-                decision=decision,
-                evidence=[
-                    EvidenceModelItem(
-                        id=group.id,
-                        **{"for": "; ".join(
-                            facet.text for facet in facets if facet.id in group.supports
-                        )},
-                        text=group.statement.text,
-                        conditions=list(dict.fromkeys([
-                            *group.conditions, *group.required_context,
-                        ])),
-                    )
-                    for group in retained
-                ],
-                missing=missing,
-            )
+            model_items = []
+            for group in retained:
+                label = "; ".join(facet.text for facet in facets if facet.id in group.supports)
+                # Overlapping client-supplied spans can repeat the question in this label.
+                if len(label) > MAX_MODEL_VIEW_FACET_LABEL_CHARS:
+                    label = request.question
+                model_items.append(EvidenceModelItem(
+                    id=group.id,
+                    **{"for": label},
+                    text=group.statement.text,
+                    conditions=list(dict.fromkeys([*group.conditions, *group.required_context])),
+                ))
+            model_view = EvidenceModelView(decision=decision, evidence=model_items, missing=missing)
             serialized = _json(model_view.model_dump(mode="json", by_alias=True))
-            count = tokenizer.count(serialized)
-            byte_count = len(serialized.encode())
-            if count <= request.token_budget:
-                break
+            byte_count = len(serialized.encode("utf-8"))
+            if byte_count > max_bytes:
+                limit = "model_view_byte_budget"
+            else:
+                count = tokenizer.count(serialized)
+                if count <= request.token_budget:
+                    break
+                limit = "token_budget"
             if not retained:
-                raise ValueError("token_budget_cannot_fit_terminal_view")
+                raise ValueError(f"{limit}_cannot_fit_terminal_view")
             retained.pop()
-            if "token_budget_insufficient" not in limitations:
-                limitations.append("token_budget_insufficient")
+            limitation = f"{limit}_insufficient"
+            if limitation not in limitations:
+                limitations.append(limitation)
+        retained = [
+            group.model_copy(update={"rank": rank, "priority": "primary" if rank == 1 else "supporting"})
+            for rank, group in enumerate(retained, 1)
+        ]
         kept_sources = {
             item: sources[item]
             for group in retained
