@@ -1,12 +1,3 @@
-# Registered delivery tokenizers
+# VoiceChat tokenizer 挂载目录
 
-Place the exact VoiceChat tokenizer JSON in this directory on the deployment host and set:
-
-```text
-CUEKB_EVIDENCE_VOICE_TOKENIZER_PATH=/etc/cuekb/tokenizers/<file>.json
-CUEKB_EVIDENCE_VOICE_TOKENIZER_ID=<immutable model/tokenizer revision>
-```
-
-The file is loaded locally by the API on the first `delivery_profile=voice` request. Do not
-store licensed model assets in Git. A missing, unreadable or mismatched registration causes an
-explicit 409 response; CueKB does not substitute character or word estimates.
+将实际部署的 tokenizer JSON 放在本目录，供 API 容器只读加载。路径、配对 ID 与文件权限见[部署手册](../../docs/OPERATIONS.md#9-s3问题级证据部署与回退)，计数方式见[模型接入](../../docs/MODEL_INTEGRATION.md#5-问题级证据的注册tokenizer)。

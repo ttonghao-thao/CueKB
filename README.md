@@ -27,6 +27,6 @@ python3 -m venv .venv
 CUEKB_BACKEND=memory CUEKB_ENV=development .venv/bin/uvicorn cuekb.main:app --reload --host 127.0.0.1 --port 8080
 ```
 
-默认memory后端仅供开发，不鉴权、重启丢数据，没有生产向量服务。`/portal/`提供管理界面，`/docs`提供交互接口文档。生产依赖PostgreSQL、OpenSearch、Worker及外部Embedding，按[操作手册](docs/OPERATIONS.md)使用空数据库全新部署。
+默认memory后端仅供开发，不鉴权、重启丢数据，没有生产向量服务。`/portal/`提供管理界面，`/docs`提供交互接口文档。生产依赖PostgreSQL、OpenSearch、Worker及外部Embedding，首次部署从根目录 `.env.example` 创建 `.env.production`。配置逐项说明、空库安装和已有库保留数据升级见[部署与操作手册](docs/OPERATIONS.md)。
 
 验证命令与各层前提统一见[验收方法](docs/ACCEPTANCE.md#1-v2完整验证)。契约变更时用`make contracts`重新导出，再用`make check-contracts`校验；不以重新导出掩盖未解释的契约变化。

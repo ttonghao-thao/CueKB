@@ -1,20 +1,99 @@
 # 部署与操作手册
 
-更新：2026-10-30。下列是部署与保留数据升级的运行步骤，不是本轮已部署的证据。真实环境执行记录在[任务板](../TASK_BOARD.md)。
+更新：2026-11-29。下列是部署与保留数据升级的运行步骤，不是本轮已部署的证据。真实环境执行记录在[任务板](../TASK_BOARD.md)。
+
+首次部署按[填写配置](#1-环境与配置)、[构建并启动](#2-手动构建和启动)的顺序执行。已有实例按[保留数据升级](#8-s1保留数据升级验证与回退)或[问题级证据部署](#9-s3问题级证据部署与回退)选择对应步骤。
 
 ## 1. 环境与配置
 
 Python 3.11以上；Docker镜像基于Python 3.12，Compose使用PostgreSQL 17.6、OpenSearch 3.0单节点。应用分API和CPU Docling Worker，Embedding与Reranker由运行方单独提供。详细模型协议见[模型接入](MODEL_INTEGRATION.md)。
 
-复制`deploy/production.env.example`为`.env.production`并替换所有占位密钥，权限设为600。PG密码若含URL保留字符，需与生成的数据库URL编码约束一起处理。不要提交env或把密钥放进诊断报告。
+### 1.1 选择实际配置文件
 
-- `CUEKB_API_KEY_PEPPER`至少32字符，`CUEKB_BOOTSTRAP_API_KEY`至少24字符；bootstrap拥有系统管理员权限，只作初始化和管理。
-- `CUEKB_MODEL_CONFIG_KEY`至少32字符，用于PG模型凭据加密，API/Worker必须相同且长期备份。更换后旧凭据不可读，不能仅靠PG备份恢复。
-- 模型地址、API Key与model由门户系统管理员配置，不能直接用任意Embedding模型覆盖既有向量。缺配置时API可启动，但相关操作明确阻断。
-- voice问题级请求需把实际VoiceChat镜像使用的Hugging Face `tokenizer.json`放到宿主`deploy/tokenizers/`，设置`CUEKB_EVIDENCE_VOICE_TOKENIZER_PATH=/etc/cuekb/tokenizers/<文件>`及不可变`CUEKB_EVIDENCE_VOICE_TOKENIZER_ID`。两项必须同时为空或同时有效；文件只读加载，不提交模型资产到Git。
-- 默认API宿主端口8085；PG/OS不映射宿主端口。OS security plugin关闭，只应在隔离内部网络访问。Compose不提供TLS；对外访问由反向代理/网络层提供HTTPS与受控访问。
+| 启动方式 | 读取位置 | 填写方式 |
+| --- | --- | --- |
+| 部署脚本 | 默认仓库根目录的 `.env.production`，也接受第一个参数指定的文件 | Compose 用该文件做变量替换，只把 compose 文件声明的值交给对应容器。同名的已导出 shell 变量优先 |
+| 本地 Python / `make run` | Settings 读取进程环境，再从当前目录的 `.env` 补充 | 默认 development / memory，无需文件或密钥。按需在根目录 `.env` 写覆盖项，例如 `CUEKB_MAX_UPLOAD_BYTES=10485760` |
+| 仓库根目录 `.env.example` | 供首次部署复制 | 唯一模板，列出全部生产 Compose 输入。省略可选项使用 Compose 默认值 |
 
-检索候选、时限与容量的默认值见[系统约束](SYSTEM_CONSTRAINTS.md)和env示例。调大deadline不是性能证明；应按目标硬件和服务延迟测量。多API进程容量会叠加，Worker模型任务不受V2进程内配额约束。
+**新服务器**在仓库根目录执行。第一条命令以 600 权限创建文件，目标已存在时拒绝覆盖。
+
+```sh
+(umask 077; set -C; cat .env.example > .env.production)
+vi .env.production
+docker compose --env-file .env.production config --quiet
+```
+
+**已有服务器**沿用原 `.env.production` 或原先传给脚本的自定义文件。原模板中的可选项均有默认值，按需补充即可。若曾直接编辑并使用旧的受 Git 跟踪的模板，更新代码前先把实际文件保存为受保护的运行文件，例如在旧版本执行 `(umask 077; set -C; cat deploy/production.env.example > .env.production)`。目标已存在时保留原文件，人工合并需要的配置，确认运行文件完整后再处理模板的 Git 差异。已有本地开发 `.env` 可原样使用。
+
+### 1.2 生产必填项
+
+下表的命令用于**首次部署**。在终端分别执行，把每次生成的值填入对应行。dotenv 不执行命令。运行文件中的五项都须非空，模板故意留空，防止示例密码被用于部署。
+
+| 配置项 | 必填 | 作用与约束 | 生成示例 |
+| --- | --- | --- | --- |
+| `CUEKB_POSTGRES_PASSWORD` | 是 | 初始化 PostgreSQL 用户 cuekb，同时拼入应用连接 URL。新部署使用十六进制可避免 URL 转义问题。既有卷须匹配实际数据库密码 | `openssl rand -hex 32` |
+| `CUEKB_OPENSEARCH_INITIAL_ADMIN_PASSWORD` | 是 | OpenSearch 镜像启动所需的初始管理员密码。使用含大小写、数字及特殊字符的强密码 | `printf 'Aa9!%s\n' "$(openssl rand -hex 32)"` |
+| `CUEKB_API_KEY_PEPPER` | 是 | 用于 API Key 摘要和短期证据包签名，至少 32 字符。保留原值以验证已签发的业务 Key | `openssl rand -hex 32` |
+| `CUEKB_BOOTSTRAP_API_KEY` | 是 | 初始化和管理系统的管理员 Bearer Key，至少 24 字符。业务客户端使用另行签发的 KB Key | `openssl rand -hex 32` |
+| `CUEKB_MODEL_CONFIG_KEY` | 是 | API 和 Worker 共享的模型凭据加密密钥，至少 32 字符。随 PG 备份安全保管，恢复时使用原值 | `openssl rand -hex 32` |
+
+### 1.3 生产可选项
+
+示例值也是默认值，标注“默认空”的项目除外。候选数量和时限仍受请求预算与服务端硬上限约束，见[系统约束](SYSTEM_CONSTRAINTS.md#3-默认预算与硬上限)。
+
+| 配置项 | 必填 | 作用 | 填写示例 |
+| --- | --- | --- | --- |
+| `CUEKB_API_IMAGE` | 否 | 已构建的 API 镜像标签，须与 docker build 的 -t 一致 | `cuekb-api:latest` |
+| `CUEKB_WORKER_IMAGE` | 否 | 已构建的 Worker 镜像标签 | `cuekb-worker:latest` |
+| `CUEKB_MAX_UPLOAD_BYTES` | 否 | 单份上传原件大小上限，字节 | `52428800` |
+| `CUEKB_WORKER_POLL_SECONDS` | 否 | Worker 空闲时轮询间隔，秒 | `1` |
+| `CUEKB_WORKER_LEASE_SECONDS` | 否 | Worker 任务租约时长，秒 | `300` |
+| `CUEKB_WORKER_MAX_ATTEMPTS` | 否 | Worker 任务领取尝试上限，含首次 | `3` |
+| `CUEKB_WORKER_MODEL_TIMEOUT_MS` | 否 | Worker 调用外部模型的超时，毫秒 | `120000` |
+| `CUEKB_VECTOR_DIMENSION` | 否 | 初始索引的向量维度，须匹配实际 Embedding 输出。变更已建索引走 generation 流程 | `1024` |
+| `CUEKB_OPENSEARCH_TIMEOUT_MS` | 否 | OpenSearch 请求时限，毫秒 | `500` |
+| `CUEKB_KEYWORD_CANDIDATES` | 否 | 初始 BM25 候选数，V2 最多 100 | `50` |
+| `CUEKB_VECTOR_CANDIDATES` | 否 | 初始向量候选数，V2 最多 100 | `50` |
+| `CUEKB_RERANK_CANDIDATES` | 否 | 重排候选窗口，至少覆盖请求 top_k，最多 100 | `30` |
+| `CUEKB_SEARCH_DEADLINE_MS` | 否 | 搜索和问题级证据请求的总时限，毫秒 | `900` |
+| `CUEKB_MODEL_TIMEOUT_MS` | 否 | 在线模型请求的阶段时限，毫秒 | `400` |
+| `CUEKB_RERANK_MIN_REMAINING_MS` | 否 | 允许启动重排所需的最少剩余毫秒数 | `180` |
+| `CUEKB_RERANK_ENABLED` | 否 | 是否使用门户已配置的 Reranker。关闭填 false | `true` |
+| `CUEKB_RELATION_CANDIDATES` | 否 | related 路径的初始一跳关系候选数，V2 最多 50 | `30` |
+| `CUEKB_RELATION_TIMEOUT_MS` | 否 | 读取关系候选的阶段时限，毫秒 | `100` |
+| `CUEKB_CONTEXT_MAX_CHUNKS` | 否 | 每个命中的上下文块数上限 | `8` |
+| `CUEKB_CONTEXT_PER_HIT_CHARS` | 否 | 每个命中的上下文字符上限 | `4000` |
+| `CUEKB_CONTEXT_MAX_CHARS` | 否 | 搜索响应累计上下文字符上限 | `12000` |
+| `CUEKB_V2_MAX_INFLIGHT` | 否 | 单个 API 进程同时借用生产检索客户端的上限，容量满时返回 503 | `16` |
+| `CUEKB_V2_MAX_EVIDENCE_BYTES` | 否 | V2 搜索 hits 的 UTF-8 JSON 字节预算上限 | `128000` |
+| `CUEKB_V2_RELEVANCE_PROFILE_PATH` | 否 | 默认空。启用人工校准时填写 API 容器内文件路径，宿主文件放在 deploy/relevance | `/etc/cuekb/relevance/profile.json` |
+| `CUEKB_EVIDENCE_VOICE_TOKENIZER_PATH` | voice 必填 | 默认空。将实际 VoiceChat tokenizer JSON 放在宿主 deploy/tokenizers，填写 API 容器内可读路径 | `/etc/cuekb/tokenizers/tokenizer.json` |
+| `CUEKB_EVIDENCE_VOICE_TOKENIZER_ID` | voice 必填 | 默认空。与路径成对配置，填与部署文件对应的不可变标识，最多 200 字符 | `voicechat@<实际提交哈希>` |
+| `CUEKB_EVIDENCE_PACKAGE_TTL_SECONDS` | 否 | 短期证据包有效期，5–300 秒 | `30` |
+| `CUEKB_EVIDENCE_RESPONSE_MAX_BYTES` | 否 | 问题级证据完整响应上限，16384–1048576 字节 | `256000` |
+
+### 1.4 容器固定值与本地开发
+
+Compose 已指定服务地址、角色、卷及端口。以下项目无需填入生产运行文件。直接运行 Python 时，可在本地 `.env` 覆盖 Settings 字段。
+
+| 配置项 | 必填 | 用途与示例 |
+| --- | --- | --- |
+| `CUEKB_ENV` | 否 | 环境标识，本地默认 `development`，Compose 固定 `production` |
+| `CUEKB_BACKEND` | 否 | 本地默认 `memory`，Compose 固定 `production`，后者使用 PG、OpenSearch 并校验密钥 |
+| `CUEKB_PROCESS_ROLE` | 否 | 角色校验，本地默认 `api`，Compose 按服务设为 `api` 或 `worker` |
+| `CUEKB_DATABASE_URL` | 直接运行生产后端时须可连接 | SQLAlchemy 连接串，本地示例 `postgresql+psycopg://cuekb:cuekb@localhost:5432/cuekb`。Compose 用 PG 密码和内部服务名生成 |
+| `CUEKB_OPENSEARCH_URL` | 直接运行生产后端时须可连接 | 搜索服务地址，本地示例 `http://localhost:9200`，容器内为 `http://opensearch:9200` |
+| `CUEKB_OPENSEARCH_INDEX_PREFIX` | 否 | 索引名前缀，默认及容器内均为 `cuekb` |
+| `CUEKB_STORAGE_PATH` | 否 | 原件目录，本地 `data/originals`，容器内共享卷为 `/data/originals` |
+| `CUEKB_HOST`、`CUEKB_PORT`、`CUEKB_LOG_LEVEL` | 否 | Settings 默认 `127.0.0.1`、`8080`、`INFO`。当前启动命令由 Uvicorn 参数决定监听与日志，例如 `--host 127.0.0.1 --port 8080 --log-level info` |
+| `CUEKB_WORKER_PARSE_TIMEOUT_SECONDS` | 否 | 直接运行 Worker 的原件解析超时，默认 `180` 秒。Compose 沿用程序默认 |
+| `CUEKB_V2_REFILL_MIN_REMAINING_MS` | 否 | 直接运行 API 时允许补召回所需的最少剩余时间，默认 `180` 毫秒。Compose 沿用程序默认 |
+| `CUEKB_EXACT_IDENTIFIER_PATTERN` | 否 | 自动路由识别精确标识符的正则，直接运行 API 的自定义示例 `^SKU-[0-9]+$`。Compose 使用 [Settings](../src/cuekb/config.py) 的默认表达式 |
+
+API 默认映射宿主机 8085 至容器 8080。PG 和关闭 security plugin 的 OpenSearch 仅在内部网络提供服务。对外访问由运行方配置 HTTPS 和访问控制。
+
+**模型服务在门户配置。** 首次启用生产检索和入库时，填写 Embedding 的 `embedding_base_url`（如 `https://embedding.example.org/v1`）、`embedding_model`（服务实际模型名）及 `embedding_api_key`（服务签发的 Key）。Reranker 可整组留空；启用时填写其独立的 `reranker_base_url`、`reranker_model` 和 `reranker_api_key`。已有凭据的更新可省略 Key 以沿用保存值。协议与更换模型流程见[模型接入](MODEL_INTEGRATION.md)。
 
 ## 2. 手动构建和启动
 
@@ -23,11 +102,10 @@ Python 3.11以上；Docker镜像基于Python 3.12，Compose使用PostgreSQL 17.6
 ```sh
 docker build --target api -t cuekb-api:latest .
 docker build --target worker -t cuekb-worker:latest .
-chmod 600 .env.production
-./scripts/deploy-production.sh .env.production
+./scripts/deploy-production.sh
 ```
 
-自定义镜像标签须写入env中的`CUEKB_API_IMAGE`/`CUEKB_WORKER_IMAGE`。部署脚本只做Compose检查及`up --no-build`，不自动构建或拉取应用镜像。PostgreSQL首次在空数据目录启动时自动初始化当前完整结构；API/Worker等待PG和OS健康后启动。健康检查不代表模型质量已验收。
+启动成功后访问 `http://127.0.0.1:8085/portal/`。自定义镜像标签须写入env中的`CUEKB_API_IMAGE`/`CUEKB_WORKER_IMAGE`。部署脚本只做Compose检查及`up --no-build`，不自动构建或拉取应用镜像。PostgreSQL首次在空数据目录启动时自动初始化当前完整结构；API/Worker等待PG和OS健康后启动。健康检查不代表模型质量已验收。
 
 检查`GET /v2/health`、`GET /v2/ready`与`/portal/`。部署脚本的宿主机探针使用兼容旧版curl的`--fail --silent --show-error`，带连接/单次请求超时及有界重试。旧脚本若报`--fail-with-body: is unknown`，将该选项替换为`--fail --show-error`后重跑脚本即可，无需为此重建应用镜像。生产业务API使用Bearer Key；健康和ready公开但不返回凭据。创建业务Key并授予目标KB read/write/admin，第三方查询不要使用bootstrap。
 
@@ -64,7 +142,7 @@ chmod 600 .env.production
 
 - INDEX_UPGRADE_REQUIRED：先重建V2 projection，不调整调用方分数阈值掩盖。
 - SEARCH_CONFIGURATION_CHANGED：模型/索引在请求中变更，有界重试新请求；不得复用旧向量。
-- RELEVANCE_PROFILE_INVALID：校准文件不可读、损坏、超限或缺少有效校准记录，修复配置或明确取消配置后重试；不要将409转换成无答案。
+- 搜索返回 HTTP 200 且 degraded_reasons 含 relevance_profile_invalid 时，本次使用未校准检索。按第 7 节核查挂载、读取权限和文件内容。
 - SEARCH_CAPACITY_EXCEEDED：检查每进程容量、调用方并发及模型延迟；避免无限排队重试。
 - DATABASE/SEARCH_BACKEND_UNAVAILABLE：检查连接、磁盘、OS只读block和健康，再重试；不把503转成无答案。
 - degraded：看实际失败或省略原因；未配Reranker正常跳过，不应因此降级。

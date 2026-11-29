@@ -1,6 +1,6 @@
 # 当前系统设计
 
-更新：2026-10-30。本文是当前架构与设计的主文档；接口字段在[接口规范](API_GUIDE.md)，验证方法在[验收方法](ACCEPTANCE.md)，实际需求复核/验证结果及未验收项只在[任务板](../TASK_BOARD.md)维护。全部CueKB接口、处理链与验证统一为V2。
+更新：2026-11-29。本文是当前架构与设计的主文档；接口字段在[接口规范](API_GUIDE.md)，验证方法在[验收方法](ACCEPTANCE.md)，实际需求复核/验证结果及未验收项只在[任务板](../TASK_BOARD.md)维护。全部CueKB接口、处理链与验证统一为V2。
 
 ## 1. 模块与权威边界
 
@@ -13,7 +13,7 @@
 | adapters/postgres.py、knowledge.py | PG权威内容/ACL/发布/删除/关系及读快照；V2读任务取消与SQL预算 |
 | adapters/opensearch.py | BM25和k-NN候选ID/分数、V2投影映射、同步Worker与异步在线访问 |
 | adapters/model_client.py | 外部Embedding与可选Reranker协议、索引回序和数值校验 |
-| worker.py、services/ingestion.py | 租约任务、原件解析/恢复、编码、投影校验、ready/发布及outbox清理 |
+| worker.py、services/parsing.py | 租约任务、原件解析/恢复、编码、投影校验、ready/发布及outbox清理 |
 | adapters/generations.py、services/generations.py | 独立投影重建、源profile快照、维护栅栏及模型/物理索引原子切换 |
 | api/middleware.py、services/execution.py、api/v2_dependencies.py | 完整ASGI请求绝对时限、阶段统计、原生异步transport复用及进程内容量边界 |
 | portal/ | 同源静态管理门户，V2支持ranked/adaptive选择；始终单独展示命中原文，按真实chunk身份补充必要/相关上下文，保留预算及依赖缺失提示 |
@@ -23,7 +23,7 @@ OpenSearch只返回候选ID/分数，不作为正文或权限权威。所有返�
 
 ## 2. 原件、版本和处理快照
 
-一个逻辑document有多个不可变document_version，每个版本拥有独立chunk ID、原件hash和processing_profile。导入使用`evidence-v2:<snapshot hash>`，快照冻结服务器审核实体/别名、客户端可信映射及处理配置。
+一个逻辑 document 可有多个 document_version。未发布草稿可在原版本应用审核决定，发布后只读。每个版本记录自己的 chunk ID、原件 hash 和 processing_profile。导入使用`evidence-v2:<snapshot hash>`，快照冻结服务器审核实体/别名、客户端可信映射及处理配置。
 
 API不接受客户端伪造approved_entities、来源spans或source_kind。实体ID必须属于目标KB；显示名取冻结实体。映射选择器是章节路径前缀和/或source_unit_id，处理时未匹配即失败。映射冲突保留ambiguous；body提及某产品不能自动成为该产品事实。
 
@@ -112,7 +112,7 @@ generation维护锁阻止内容写入，查询继续。重建读取PG已存事�
 
 解析/归属升级先重处理、人工检查并publish；Embedding/投影升级再generation。旧投影缺少V2字段时，V2返回INDEX_UPGRADE_REQUIRED而不假装已使用新路径。旧配置rollback也重建当前PG事实，不将旧index直接当成当前内容。
 
-规范schema来自包内0001基线及0002文档核心SQL迁移，`db/schema.sql`由同链导出。schema_revisions保存迁移checksum；空库与升级到达相同结构。升级在单事务和advisory lock内执行，失败整批回滚；旧完整基线可核验后登记。ready对未升级/摘要不匹配返回503 SCHEMA_UPGRADE_REQUIRED。应用回退保留扩展表和数据，不执行破坏性降级。操作见[操作手册](OPERATIONS.md)。
+规范schema来自[包内迁移链](../src/cuekb/migrations)（0001 基线、0002 文档核心、0003 审核草稿），`db/schema.sql`由同链导出。schema_revisions保存迁移checksum；空库与升级到达相同结构。升级在单事务和advisory lock内执行，失败整批回滚；旧完整基线可核验后登记。ready对未升级/摘要不匹配返回503 SCHEMA_UPGRADE_REQUIRED。应用回退保留扩展表和数据，不执行破坏性降级。操作见[操作手册](OPERATIONS.md)。
 
 ## 7. 六项准确性优化与验证边界
 
